@@ -26,6 +26,11 @@ export class BscMinutesController {
   @Get(':id') @RequirePermissions(P.VIEW)
   detail(@CurrentUser() actor: AuthUser, @Param('id') id: string) { return this.service.detail(actor, id); }
 
+  @Get(':id/approved-additions') @RequirePermissions(P.CREATE)
+  approvedAdditions(@CurrentUser() actor: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.approvedAdditions(actor, id);
+  }
+
   @Post() @RequirePermissions(P.CREATE)
   create(@CurrentUser() actor: AuthUser, @Body() dto: SaveBscMinutesDto, @Req() req: Request) { return this.service.create(actor, dto, metadata(req)); }
 

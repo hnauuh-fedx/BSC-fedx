@@ -6,6 +6,17 @@
 - Cập nhật giữ kiểm tra `expectedVersion`. Tạo trùng hoặc cập nhật đồng thời trả HTTP 409; tải lại trước khi chỉnh sửa tiếp.
 - Snapshot kết quả BSC đã lưu vẫn được giữ theo quy tắc hiện có. Mọi lần cập nhật vẫn có audit log.
 
+## Bổ sung BSC được duyệt sau lần lưu
+
+- Mở biên bản đã lưu, bấm **Bổ sung BSC đã duyệt** để thêm BSC cá nhân và phòng ban đã duyệt EVALUATION thuộc đúng kỳ, chưa có trong biên bản.
+- Chỉ thêm dòng còn thiếu; giữ nguyên các dòng cũ, điểm đánh giá, thuyết minh và thông tin cuộc họp đang nhập. Bấm nhiều lần trước khi lưu không tạo dòng trùng.
+- Bấm **Lưu biên bản** để lưu phần bổ sung vào cùng ID. In và xuất PDF cũng lưu thay đổi trước khi xuất theo luồng hiện có.
+- **Khôi phục bản đã lưu** bỏ phần bổ sung và chỉnh sửa chưa lưu.
+- API `GET /bsc-minutes/:id/approved-additions` chỉ đọc danh sách bổ sung, yêu cầu permission `bsc.minutes.create` trong role phạm vi GLOBAL.
+- Khi cập nhật, backend kiểm tra lại các dòng mới trong transaction: đúng kỳ, đã duyệt EVALUATION, không trùng. Tên, điểm tự đánh giá và xếp loại tự đánh giá của dòng mới được lấy từ database; dữ liệu tự đánh giá của các dòng cũ giữ nguyên snapshot đã lưu. Không cho xóa hoặc thay các BSC cũ.
+- Nếu BSC mới bị mở lại trước khi lưu, API từ chối lưu; nếu biên bản bị người khác cập nhật, API trả conflict để tải lại. Audit log giữ giá trị trước/sau của lần lưu bổ sung.
+- Chức năng bổ sung không cần migration database mới.
+
 ## Migration
 
 `20261113090000_one_minutes_per_cycle` chạy trong một transaction:

@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import { useAuth } from '../../auth/hooks/use-auth';
 import { departmentBscApi } from '../../department-bsc/department-bsc.service';
 import { reportsApi } from '../../reports/reports-api';
@@ -18,7 +19,8 @@ vi.mock('../../department-bsc/department-bsc.service', () => ({
   DEPARTMENT_BSC_PERMISSIONS: { VIEW: 'bsc.department.view' },
 }));
 vi.mock('../../reports/reports-api', () => ({ reportsApi: { options: vi.fn(), list: vi.fn() } }));
-vi.mock('../bsc-minutes-api', () => ({ bscMinutesApi: { list: vi.fn(), detail: vi.fn(), byCycle: vi.fn(), create: vi.fn(), update: vi.fn(), recordOutput: vi.fn() } }));
+vi.mock('../bsc-minutes-api', () => ({ bscMinutesApi: { list: vi.fn(), detail: vi.fn(), byCycle: vi.fn(), approvedAdditions: vi.fn(), create: vi.fn(), update: vi.fn(), recordOutput: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), info: vi.fn() } }));
 vi.mock('../bsc-minutes-pdf', () => ({ exportMinutesToPdf: vi.fn().mockResolvedValue(undefined) }));
 
 const storedMinutes = (input: SaveBscMinutesInput, overrides: Partial<BscMinutes> = {}): BscMinutes => ({
@@ -33,6 +35,20 @@ const storedMinutes = (input: SaveBscMinutesInput, overrides: Partial<BscMinutes
   creator: { id: 'director-1', employee_code: 'GD01', full_name: 'Giám đốc' },
   updater: { id: 'director-1', employee_code: 'GD01', full_name: 'Giám đốc' },
   ...overrides,
+});
+
+const supplementSaved = () => storedMinutes({
+  cycleId: 'cycle-1', number: '85', issuePlace: 'Vĩnh Long', date: '2026-07-31', startTime: '09:00', endTime: '11:00',
+  location: 'Phòng họp A', chairName: 'Chủ trì đã lưu', secretaryName: 'Thư ký đã lưu', absentCount: 1,
+  subject: 'Biên bản đã lưu', meetingContent: 'Nội dung cũ', nextMonthAssignment: 'Chỉ tiêu cũ', conclusion: 'Kết luận cũ',
+  snapshot: {
+    rows: [{ id: 'old-individual', employeeName: 'Nhân viên cũ', selfScore: '88', selfGrade: 'B', unitScore: '90', unitGrade: 'A', explanation: 'Giải thích cũ' }],
+    collectiveRows: [{ id: 'old-collective', departmentName: 'Phòng cũ', selfScore: '80', selfGrade: 'B', unitScore: '85', unitGrade: 'B', explanation: 'Thuyết minh phòng cũ' }],
+  },
+});
+const supplementRows = () => ({
+  rows: [{ id: 'new-individual', employeeName: 'Nhân viên bổ sung', departmentId: 'department-1', departmentName: 'Marketing', selfScore: '99', selfGrade: 'A', unitScore: '99', unitGrade: 'A', explanation: '' }],
+  collectiveRows: [{ id: 'new-collective', departmentName: 'Phòng bổ sung', selfScore: '88', selfGrade: 'B', unitScore: '89', unitGrade: 'B', explanation: 'Nhận xét mới' }],
 });
 
 describe('BscMinutesPage', () => {
@@ -87,6 +103,7 @@ describe('BscMinutesPage', () => {
     });
     vi.mocked(bscMinutesApi.create).mockImplementation(async (input) => storedMinutes(input));
     vi.mocked(bscMinutesApi.byCycle).mockResolvedValue(null);
+    vi.mocked(bscMinutesApi.approvedAdditions).mockResolvedValue({ rows: [], collectiveRows: [] });
     vi.mocked(bscMinutesApi.detail).mockImplementation(async () => { throw new Error('Biên bản không tồn tại trong test này.'); });
     vi.mocked(bscMinutesApi.update).mockImplementation(async (_id, input) => storedMinutes(input));
     vi.mocked(bscMinutesApi.recordOutput).mockImplementation(async (_id, type) => storedMinutes({
@@ -194,6 +211,7 @@ describe('BscMinutesPage', () => {
     expect(screen.getByRole('spinbutton', { name: 'Số biên bản' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Lưu biên bản' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'In biên bản' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bổ sung BSC đã duyệt' })).not.toBeInTheDocument();
     expect(reportsApi.options).not.toHaveBeenCalled();
   });
 
@@ -401,5 +419,77 @@ describe('BscMinutesPage', () => {
     await user.click(screen.getByRole('button', { name: 'Lưu biên bản' }));
     await waitFor(() => expect(bscMinutesApi.update).toHaveBeenCalledTimes(1));
     expect(bscMinutesApi.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('supplements both kinds of approved BSC once, preserves edits and saves the same minutes', async () => {
+    const user = userEvent.setup();
+    const saved = supplementSaved();
+    vi.mocked(bscMinutesApi.byCycle).mockResolvedValue(saved);
+    vi.mocked(bscMinutesApi.approvedAdditions).mockResolvedValue(supplementRows());
+    render(<BscMinutesPage />);
+    await screen.findByRole('button', { name: 'Bổ sung BSC đã duyệt' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Kết luận' }), { target: { value: 'Kết luận đang nhập' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Điểm đơn vị đánh giá Nhân viên cũ' }), { target: { value: '91' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Thuyết minh Nhân viên cũ' }), { target: { value: 'Giải thích đang nhập' } });
+    await user.click(screen.getByRole('button', { name: 'Bổ sung BSC đã duyệt' }));
+    expect(bscMinutesApi.approvedAdditions).toHaveBeenCalledWith(saved.id);
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('1 BSC cá nhân và 1 BSC phòng ban'));
+    expect(screen.getByRole('textbox', { name: 'Kết luận' })).toHaveValue('Kết luận đang nhập');
+    expect(screen.getByRole('spinbutton', { name: 'Điểm đơn vị đánh giá Nhân viên cũ' })).toHaveValue(91);
+    expect(screen.getByRole('textbox', { name: 'Thuyết minh Nhân viên cũ' })).toHaveValue('Giải thích đang nhập');
+    expect(screen.getByText('Có thay đổi chưa lưu')).toBeVisible();
+    expect(bscMinutesApi.update).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Bổ sung BSC đã duyệt' }));
+    expect(toast.info).toHaveBeenCalledWith('Không có BSC đã duyệt cần bổ sung.');
+    await user.click(screen.getByRole('button', { name: 'Lưu biên bản' }));
+    await waitFor(() => expect(bscMinutesApi.update).toHaveBeenCalledTimes(1));
+    const [id, input] = vi.mocked(bscMinutesApi.update).mock.calls[0];
+    expect(id).toBe(saved.id);
+    expect(input).toMatchObject({ number: '85', chairName: 'Chủ trì đã lưu', secretaryName: 'Thư ký đã lưu', meetingContent: 'Nội dung cũ', conclusion: 'Kết luận đang nhập', expectedVersion: saved.version });
+    expect(input.snapshot.rows).toHaveLength(2);
+    expect(input.snapshot.collectiveRows).toHaveLength(2);
+    expect(input.snapshot.rows[0]).toMatchObject({ id: 'old-individual', selfScore: '88', unitScore: '91', explanation: 'Giải thích đang nhập' });
+    expect(input.snapshot.collectiveRows[0]).toEqual(saved.snapshot.collectiveRows[0]);
+    expect(input.snapshot.rows[1]).toEqual(supplementRows().rows[0]);
+    expect(input.snapshot.collectiveRows[1]).toEqual(supplementRows().collectiveRows[0]);
+    expect(bscMinutesApi.create).not.toHaveBeenCalled();
+  });
+
+  it('restores the saved minutes after discarding unsaved additions', async () => {
+    const user = userEvent.setup();
+    vi.mocked(bscMinutesApi.byCycle).mockResolvedValue(supplementSaved());
+    vi.mocked(bscMinutesApi.approvedAdditions).mockResolvedValue(supplementRows());
+    render(<BscMinutesPage />);
+    await user.click(await screen.findByRole('button', { name: 'Bổ sung BSC đã duyệt' }));
+    expect(screen.getByRole('spinbutton', { name: 'Điểm đơn vị đánh giá Nhân viên bổ sung' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Khôi phục bản đã lưu' }));
+    expect(screen.queryByRole('spinbutton', { name: 'Điểm đơn vị đánh giá Nhân viên bổ sung' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Tập thể · Phòng bổ sung')).not.toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: 'Điểm đơn vị đánh giá Nhân viên cũ' })).toHaveValue(90);
+    expect(screen.getByText('Đã lưu')).toBeVisible();
+    expect(bscMinutesApi.update).not.toHaveBeenCalled();
+  });
+
+  it('blocks conflicting actions during supplementation and preserves the form on failure', async () => {
+    const user = userEvent.setup();
+    vi.mocked(bscMinutesApi.byCycle).mockResolvedValue(supplementSaved());
+    let reject!: (reason: Error) => void;
+    vi.mocked(bscMinutesApi.approvedAdditions).mockReturnValueOnce(new Promise((_, rejectPromise) => { reject = rejectPromise; }));
+    render(<BscMinutesPage />);
+    await screen.findByRole('button', { name: 'Bổ sung BSC đã duyệt' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Kết luận' }), { target: { value: 'Không làm mất nội dung' } });
+    await user.click(screen.getByRole('button', { name: 'Bổ sung BSC đã duyệt' }));
+    for (const name of ['Đang bổ sung…', 'Lưu biên bản', 'Lưu PDF', 'In biên bản', 'Khôi phục bản đã lưu']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    await act(async () => { reject(new Error('Không thể tải BSC mới')); });
+    expect(await screen.findByText('Không thể tải BSC mới')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Kết luận' })).toHaveValue('Không làm mất nội dung');
+    expect(screen.getByRole('button', { name: 'Bổ sung BSC đã duyệt' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Thử lại' }));
+    await waitFor(() => expect(bscMinutesApi.approvedAdditions).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('textbox', { name: 'Kết luận' })).toHaveValue('Không làm mất nội dung');
+    expect(bscMinutesApi.byCycle).toHaveBeenCalledTimes(1);
+    expect(bscMinutesApi.update).not.toHaveBeenCalled();
   });
 });

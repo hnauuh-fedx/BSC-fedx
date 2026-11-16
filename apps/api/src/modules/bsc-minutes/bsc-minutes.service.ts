@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AuthUser } from '../../common/types/auth-user.type';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditRequestMetadata } from '../employee-bsc/employee-bsc.types';
-import { QueryBscMinutesDto, SaveBscMinutesDto } from './bsc-minutes.dto';
+import { BscMinutesSnapshotDto, QueryBscMinutesDto, SaveBscMinutesDto } from './bsc-minutes.dto';
 import { BSC_MINUTES_PERMISSIONS } from './bsc-minutes.permissions';
 
 type Db = PrismaService | Prisma.TransactionClient;
@@ -53,6 +53,41 @@ export class BscMinutesService {
     return this.prisma.bsc_minutes.findFirst({ where: { cycle_id: cycleId, archived_at: null }, include: detailInclude });
   }
 
+  async approvedAdditions(actor: AuthUser, id: string) {
+    this.assertGlobalPermission(actor, BSC_MINUTES_PERMISSIONS.CREATE);
+    const minutes = await this.requireMinutes(this.prisma, id);
+    const saved = minutes.snapshot as unknown as BscMinutesSnapshotDto;
+    const [individuals, collectives] = await Promise.all([
+      this.prisma.employee_bsc.findMany({
+        where: { cycle_id: minutes.cycle_id, evaluation_status: 'APPROVED', id: { notIn: saved.rows.map((row) => row.id) } },
+        select: { id: true, final_score: true, final_grade: true,
+          departments: { select: { id: true, name: true } },
+          users_employee_bsc_employee_idTousers: { select: { full_name: true } } },
+        orderBy: [{ final_score: 'desc' }, { id: 'asc' }],
+      }),
+      this.prisma.department_bsc.findMany({
+        where: { cycle_id: minutes.cycle_id, evaluation_status: 'APPROVED', id: { notIn: saved.collectiveRows.map((row) => row.id) } },
+        select: { id: true, total_score: true, final_score: true, final_grade: true, manager_comment: true, director_comment: true,
+          departments: { select: { name: true } } },
+        orderBy: { id: 'asc' },
+      }),
+    ]);
+    return {
+      rows: individuals.map((bsc) => ({
+        id: bsc.id, employeeName: bsc.users_employee_bsc_employee_idTousers.full_name,
+        departmentId: bsc.departments.id, departmentName: bsc.departments.name,
+        selfScore: bsc.final_score?.toString() ?? null, selfGrade: bsc.final_grade,
+        unitScore: bsc.final_score?.toString() ?? '', unitGrade: bsc.final_grade ?? '', explanation: '',
+      })),
+      collectiveRows: collectives.map((bsc) => ({
+        id: bsc.id, departmentName: bsc.departments.name,
+        selfScore: bsc.total_score.toString(), selfGrade: bsc.final_grade ?? '',
+        unitScore: bsc.final_score?.toString() ?? '', unitGrade: bsc.final_grade ?? '',
+        explanation: bsc.director_comment?.trim() || bsc.manager_comment?.trim() || '',
+      })),
+    };
+  }
+
   async create(actor: AuthUser, dto: SaveBscMinutesDto, metadata: AuditRequestMetadata) {
     this.assertGlobalPermission(actor, BSC_MINUTES_PERMISSIONS.CREATE);
     try {
@@ -79,7 +114,7 @@ export class BscMinutesService {
         if (dto.cycleId !== old.cycle_id) {
           throw new BadRequestException({ code: 'BSC_MINUTES_CYCLE_IMMUTABLE', message: 'Không được đổi kỳ BSC của biên bản đã lưu.' });
         }
-        const snapshot = this.updatedSnapshot(old.snapshot, dto);
+        const snapshot = await this.updatedSnapshot(db, old.snapshot, dto);
         const changed = await db.bsc_minutes.updateMany({
           where: { id, version: dto.expectedVersion, archived_at: null },
           data: { ...this.data(actor, dto, snapshot), version: { increment: 1 }, updated_at: new Date() },
@@ -140,7 +175,7 @@ export class BscMinutesService {
     };
   }
 
-  private async canonicalSnapshot(db: Db, dto: SaveBscMinutesDto): Promise<Prisma.InputJsonValue> {
+  private async canonicalSnapshot(db: Db, dto: SaveBscMinutesDto) {
     const cycle = await db.bsc_cycles.findUnique({ where: { id: dto.cycleId }, select: { id: true } });
     if (!cycle) throw new BadRequestException({ code: 'BSC_MINUTES_INVALID_CYCLE', message: 'Kỳ BSC không tồn tại.' });
     const employeeIds = [...new Set(dto.snapshot.rows.map((row) => row.id))];
@@ -180,30 +215,39 @@ export class BscMinutesService {
           unitScore: row.unitScore, unitGrade: row.unitGrade, explanation: row.explanation,
         };
       }),
-    } as Prisma.InputJsonObject;
+    };
   }
 
-  private updatedSnapshot(current: Prisma.JsonValue, dto: SaveBscMinutesDto): Prisma.InputJsonValue {
+  private async updatedSnapshot(db: Db, current: Prisma.JsonValue, dto: SaveBscMinutesDto): Promise<Prisma.InputJsonValue> {
     const saved = current as unknown as {
       rows: Array<{ id: string; employeeName: string; selfScore: string | null; selfGrade: string | null }>;
       collectiveRows: Array<{ id: string; departmentName: string; selfScore: string; selfGrade: string }>;
     };
     const individualEdits = new Map(dto.snapshot.rows.map((row) => [row.id, row]));
     const collectiveEdits = new Map(dto.snapshot.collectiveRows.map((row) => [row.id, row]));
-    if (individualEdits.size !== saved.rows.length || collectiveEdits.size !== saved.collectiveRows.length
-      || saved.rows.some((row) => !individualEdits.has(row.id))
-      || saved.collectiveRows.some((row) => !collectiveEdits.has(row.id))) {
-      throw new BadRequestException({ code: 'BSC_MINUTES_SNAPSHOT_ROWS_CHANGED', message: 'Không được thêm, xóa hoặc thay BSC liên kết của biên bản đã lưu.' });
+    if (individualEdits.size !== dto.snapshot.rows.length || collectiveEdits.size !== dto.snapshot.collectiveRows.length) {
+      throw new BadRequestException({ code: 'BSC_MINUTES_DUPLICATE_SNAPSHOT_ROW', message: 'Snapshot biên bản có dòng dữ liệu trùng.' });
     }
+    if (saved.rows.some((row) => !individualEdits.has(row.id))
+      || saved.collectiveRows.some((row) => !collectiveEdits.has(row.id))) {
+      throw new BadRequestException({ code: 'BSC_MINUTES_SNAPSHOT_ROWS_CHANGED', message: 'Không được xóa hoặc thay BSC đã có trong biên bản.' });
+    }
+    const savedIndividualIds = new Set(saved.rows.map((row) => row.id));
+    const savedCollectiveIds = new Set(saved.collectiveRows.map((row) => row.id));
+    const newRows = dto.snapshot.rows.filter((row) => !savedIndividualIds.has(row.id));
+    const newCollectiveRows = dto.snapshot.collectiveRows.filter((row) => !savedCollectiveIds.has(row.id));
+    const additions = newRows.length || newCollectiveRows.length
+      ? await this.canonicalSnapshot(db, { ...dto, snapshot: { rows: newRows, collectiveRows: newCollectiveRows } })
+      : { rows: [], collectiveRows: [] };
     return {
-      rows: saved.rows.map((row) => {
+      rows: [...saved.rows.map((row) => {
         const edit = individualEdits.get(row.id)!;
         return { ...row, unitScore: edit.unitScore, unitGrade: edit.unitGrade, explanation: edit.explanation };
-      }),
-      collectiveRows: saved.collectiveRows.map((row) => {
+      }), ...additions.rows],
+      collectiveRows: [...saved.collectiveRows.map((row) => {
         const edit = collectiveEdits.get(row.id)!;
         return { ...row, unitScore: edit.unitScore, unitGrade: edit.unitGrade, explanation: edit.explanation };
-      }),
+      }), ...additions.collectiveRows],
     } as Prisma.InputJsonObject;
   }
 

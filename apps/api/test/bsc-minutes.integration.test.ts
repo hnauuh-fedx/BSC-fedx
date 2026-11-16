@@ -209,6 +209,7 @@ test('BSC minutes persistence integration', { skip: safeDatabase() ? false : 'TE
       await request(server).get(`/bsc-minutes/${archived.id}`).set(auth(directorToken)).expect(404);
       await request(server).patch(`/bsc-minutes/${archived.id}`).set(auth(directorToken)).send({ ...payload, expectedVersion: archived.version }).expect(404);
       await request(server).post(`/bsc-minutes/${archived.id}/output`).set(auth(directorToken)).send({ type: 'PRINT' }).expect(404);
+      await request(server).get(`/bsc-minutes/${archived.id}/approved-additions`).set(auth(directorToken)).expect(404);
       assert.equal(await prisma.bsc_minutes.count({ where: { cycle_id: cycle.id } }), 2);
     });
 
@@ -255,6 +256,123 @@ test('BSC minutes persistence integration', { skip: safeDatabase() ? false : 'TE
         await assert.rejects(db.$executeRaw`INSERT INTO bsc_minutes (id, cycle_id, minutes_number, created_at, updated_at, snapshot)
           VALUES (${randomUUID()}::uuid, ${cycle.id}::uuid, '86', NOW(), NOW(), '{}'::jsonb)`);
         await db.$executeRawUnsafe('ROLLBACK TO SAVEPOINT duplicate_insert');
+      });
+    });
+    await t.test('supplements late approvals in both individual and department minutes rows', async (t) => {
+      const lateOwner = await makeUser('LATE_OWNER', 'GLOBAL');
+      const lateDepartment = await prisma.departments.create({ data: { code: `${marker}_LATE_DEPT`, name: 'Phòng duyệt bổ sung' } });
+      const draftDepartment = await prisma.departments.create({ data: { code: `${marker}_DRAFT_DEPT`, name: 'Phòng chưa duyệt' } });
+      const createIndividual = (suffix: string, ownerId: string, cycleId: string, evaluationStatus: 'APPROVED' | 'SUBMITTED') => prisma.employee_bsc.create({ data: {
+        bsc_code: `${marker}_${suffix}`, cycle_id: cycleId, employee_id: ownerId, department_id: department.id,
+        position_id: position.id, created_by: director.id, plan_status: 'APPROVED', evaluation_status: evaluationStatus,
+        final_score: 99, final_grade: 'A',
+      } });
+      const createCollective = (suffix: string, departmentId: string, cycleId: string, evaluationStatus: 'APPROVED' | 'SUBMITTED') => prisma.department_bsc.create({ data: {
+        bsc_code: `${marker}_${suffix}`, cycle_id: cycleId, department_id: departmentId, responsible_manager_id: director.id,
+        reviewer_id: departmentEditor.id, created_by: director.id, plan_status: 'APPROVED', evaluation_status: evaluationStatus,
+        total_score: 88, final_score: 89, final_grade: 'B', director_comment: 'Nhận xét phòng mới',
+      } });
+      const lateIndividual = await createIndividual('LATE_EMP', lateOwner.id, cycle.id, 'APPROVED');
+      const wrongCycleIndividual = await createIndividual('WRONG_EMP', viewer.id, otherCycle.id, 'APPROVED');
+      const draftIndividual = await createIndividual('DRAFT_EMP', viewer.id, cycle.id, 'SUBMITTED');
+      const lateCollective = await createCollective('LATE_UNIT', lateDepartment.id, cycle.id, 'APPROVED');
+      const wrongCycleCollective = await createCollective('WRONG_UNIT', department.id, otherCycle.id, 'APPROVED');
+      const draftCollective = await createCollective('DRAFT_UNIT', draftDepartment.id, cycle.id, 'SUBMITTED');
+      const before = (await request(server).get(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).expect(200)).body;
+      const auditCount = await prisma.audit_logs.count({ where: { entity_id: minutesId } });
+      let additions: { rows: typeof payload.snapshot.rows; collectiveRows: typeof payload.snapshot.collectiveRows };
+
+      await t.test('previews only missing EVALUATION-approved BSCs of the correct cycle without saving', async () => {
+        const result = await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).set(auth(directorToken)).expect(200);
+        additions = result.body;
+        assert.deepEqual(additions.rows.map((row) => row.id), [lateIndividual.id]);
+        assert.deepEqual(additions.collectiveRows.map((row) => row.id), [lateCollective.id]);
+        assert.equal(additions.rows[0].selfScore, '99');
+        assert.equal(additions.rows[0].employeeName, lateOwner.full_name);
+        assert.equal(additions.collectiveRows[0].selfScore, '88');
+        assert.equal(additions.collectiveRows[0].unitScore, '89');
+        assert.equal(additions.collectiveRows[0].explanation, 'Nhận xét phòng mới');
+        const unchanged = await prisma.bsc_minutes.findUniqueOrThrow({ where: { id: minutesId } });
+        assert.equal(unchanged.version, before.version);
+        assert.deepEqual(unchanged.snapshot, before.snapshot);
+        assert.equal(await prisma.audit_logs.count({ where: { entity_id: minutesId } }), auditCount);
+      });
+
+      await t.test('requires GLOBAL create permission and a current minutes record for preview', async () => {
+        await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).expect(401);
+        await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).set(auth(viewerToken)).expect(403);
+        await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).set(auth(departmentToken)).expect(403);
+        await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).set(auth(createOnlyToken)).expect(200);
+        await request(server).get(`/bsc-minutes/${randomUUID()}/approved-additions`).set(auth(directorToken)).expect(404);
+        await request(server).get('/bsc-minutes/invalid/approved-additions').set(auth(directorToken)).expect(400);
+      });
+
+      const appendInput = () => ({ ...payload, expectedVersion: before.version, snapshot: {
+        rows: [...before.snapshot.rows, ...additions.rows],
+        collectiveRows: [...before.snapshot.collectiveRows, ...additions.collectiveRows],
+      } });
+      await t.test('rejects duplicates, removal and new rows from another cycle or without evaluation approval', async () => {
+        const newIndividual = additions.rows[0];
+        const newCollective = additions.collectiveRows[0];
+        const invalidSnapshots = [
+          { rows: [], collectiveRows: before.snapshot.collectiveRows },
+          { rows: before.snapshot.rows, collectiveRows: [] },
+          { rows: [...before.snapshot.rows, before.snapshot.rows[0]], collectiveRows: before.snapshot.collectiveRows },
+          { rows: before.snapshot.rows, collectiveRows: [...before.snapshot.collectiveRows, before.snapshot.collectiveRows[0]] },
+          { rows: [...before.snapshot.rows, newIndividual, newIndividual], collectiveRows: before.snapshot.collectiveRows },
+          ...[wrongCycleIndividual, draftIndividual].map((bsc) => ({ rows: [...before.snapshot.rows, { ...newIndividual, id: bsc.id }], collectiveRows: before.snapshot.collectiveRows })),
+          ...[wrongCycleCollective, draftCollective].map((bsc) => ({ rows: before.snapshot.rows, collectiveRows: [...before.snapshot.collectiveRows, { ...newCollective, id: bsc.id }] })),
+        ];
+        for (const snapshot of invalidSnapshots) {
+          await request(server).patch(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).send({ ...appendInput(), snapshot }).expect(400);
+        }
+        assert.equal((await prisma.bsc_minutes.findUniqueOrThrow({ where: { id: minutesId } })).version, before.version);
+        assert.equal(await prisma.audit_logs.count({ where: { entity_id: minutesId } }), auditCount);
+      });
+
+      await t.test('revalidates approval at save time and rolls back if a candidate has been reopened', async () => {
+        await prisma.employee_bsc.update({ where: { id: lateIndividual.id }, data: { evaluation_status: 'REOPENED' } });
+        await request(server).patch(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).send(appendInput()).expect(400);
+        assert.equal((await prisma.bsc_minutes.findUniqueOrThrow({ where: { id: minutesId } })).version, before.version);
+        await prisma.employee_bsc.update({ where: { id: lateIndividual.id }, data: { evaluation_status: 'APPROVED' } });
+        await prisma.department_bsc.update({ where: { id: lateCollective.id }, data: { evaluation_status: 'REOPENED' } });
+        await request(server).patch(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).send(appendInput()).expect(400);
+        assert.equal((await prisma.bsc_minutes.findUniqueOrThrow({ where: { id: minutesId } })).version, before.version);
+        await prisma.department_bsc.update({ where: { id: lateCollective.id }, data: { evaluation_status: 'APPROVED' } });
+      });
+
+      await t.test('saves additions to the same ID, preserves old snapshots and uses server data for new rows', async () => {
+        const input = appendInput();
+        input.conclusion = 'Kết luận bổ sung';
+        input.snapshot.rows[0] = { ...input.snapshot.rows[0], unitScore: '92', explanation: 'Giữ chỉnh sửa đang nhập', selfScore: '999' };
+        input.snapshot.rows[1] = { ...input.snapshot.rows[1], employeeName: 'Tên giả', selfScore: '999', selfGrade: 'D' };
+        input.snapshot.collectiveRows[1] = { ...input.snapshot.collectiveRows[1], departmentName: 'Phòng giả', selfScore: '999', selfGrade: 'D' };
+        const result = await request(server).patch(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).send(input).expect(200);
+        assert.equal(result.body.id, minutesId);
+        assert.equal(result.body.version, before.version + 1);
+        assert.equal(result.body.minutes_number, before.minutes_number);
+        assert.equal(result.body.secretary_name, before.secretary_name);
+        assert.equal(result.body.conclusion, 'Kết luận bổ sung');
+        assert.equal(result.body.snapshot.rows.length, 2);
+        assert.equal(result.body.snapshot.collectiveRows.length, 2);
+        assert.equal(result.body.snapshot.rows[0].selfScore, '95');
+        assert.equal(result.body.snapshot.rows[0].unitScore, '92');
+        assert.equal(result.body.snapshot.rows[0].explanation, 'Giữ chỉnh sửa đang nhập');
+        assert.deepEqual(result.body.snapshot.collectiveRows[0], before.snapshot.collectiveRows[0]);
+        assert.equal(result.body.snapshot.rows[1].employeeName, lateOwner.full_name);
+        assert.equal(result.body.snapshot.rows[1].selfScore, '99');
+        assert.equal(result.body.snapshot.rows[1].selfGrade, 'A');
+        assert.equal(result.body.snapshot.collectiveRows[1].departmentName, lateDepartment.name);
+        assert.equal(result.body.snapshot.collectiveRows[1].selfScore, '88');
+        assert.equal(result.body.snapshot.collectiveRows[1].selfGrade, 'B');
+        const next = await request(server).get(`/bsc-minutes/${minutesId}/approved-additions`).set(auth(directorToken)).expect(200);
+        assert.deepEqual(next.body, { rows: [], collectiveRows: [] });
+        assert.equal(await prisma.bsc_minutes.count({ where: { cycle_id: cycle.id, archived_at: null } }), 1);
+        assert.equal(await prisma.audit_logs.count({ where: { entity_id: minutesId } }), auditCount + 1);
+        const audit = await prisma.audit_logs.findFirstOrThrow({ where: { entity_id: minutesId, action: 'BSC_MINUTES_UPDATED' }, orderBy: { created_at: 'desc' } });
+        assert.match(JSON.stringify(audit.new_data), new RegExp(lateIndividual.id));
+        assert.doesNotMatch(JSON.stringify(audit.old_data), new RegExp(lateIndividual.id));
+        await request(server).patch(`/bsc-minutes/${minutesId}`).set(auth(directorToken)).send(input).expect(409);
       });
     });
   } finally {

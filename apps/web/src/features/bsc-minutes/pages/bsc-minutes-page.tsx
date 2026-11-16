@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FileDownIcon, FolderOpenIcon, LoaderCircleIcon, PrinterIcon, RotateCcwIcon, SaveIcon } from 'lucide-react';
+import { FileDownIcon, FolderOpenIcon, ListPlusIcon, LoaderCircleIcon, PrinterIcon, RotateCcwIcon, SaveIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -118,6 +118,8 @@ export const BscMinutesPage: React.FC = () => {
   const [savedMinutes, setSavedMinutes] = useState<BscMinutesSummary[]>([]);
   const [savedDialogOpen, setSavedDialogOpen] = useState(false);
   const [loadingSavedMinutes, setLoadingSavedMinutes] = useState(false);
+  const [addingApproved, setAddingApproved] = useState(false);
+  const [supplementError, setSupplementError] = useState('');
   const [error, setError] = useState('');
   const [numberError, setNumberError] = useState('');
   const loadGeneration = useRef(0);
@@ -141,6 +143,7 @@ export const BscMinutesPage: React.FC = () => {
     setMinutesDataReady(true);
     setDirty(false);
     setNumberError('');
+    setSupplementError('');
   }, []);
 
   useEffect(() => {
@@ -244,6 +247,7 @@ export const BscMinutesPage: React.FC = () => {
     setActiveMinutes(null);
     setNumberError('');
     setError('');
+    setSupplementError('');
     setRows([]);
     setCollectiveRows([]);
     setDirty(true);
@@ -252,6 +256,7 @@ export const BscMinutesPage: React.FC = () => {
   };
   const reset = () => {
     setError('');
+    setSupplementError('');
     setNumberError('');
     if (activeMinutes) {
       applyMinutes(activeMinutes);
@@ -321,6 +326,7 @@ export const BscMinutesPage: React.FC = () => {
 
   const save = async () => {
     setError('');
+    setSupplementError('');
     try {
       await persistMinutes();
       toast.success('Đã lưu biên bản.');
@@ -330,6 +336,7 @@ export const BscMinutesPage: React.FC = () => {
   };
 
   const loadSavedMinutes = async () => {
+    setSupplementError('');
     setSavedDialogOpen(true);
     setLoadingSavedMinutes(true);
     setError('');
@@ -345,6 +352,7 @@ export const BscMinutesPage: React.FC = () => {
   };
 
   const openSavedMinutes = async (summary: BscMinutesSummary) => {
+    setSupplementError('');
     const generation = ++loadGeneration.current;
     setLoadingSavedMinutes(true);
     setError('');
@@ -360,8 +368,43 @@ export const BscMinutesPage: React.FC = () => {
     }
   };
 
+  const supplementApproved = async () => {
+    if (!canCreateMinutes || !activeMinutes || !minutesDataReady || addingApproved) return;
+    const generation = loadGeneration.current;
+    setAddingApproved(true);
+    setError('');
+    setSupplementError('');
+    try {
+      const additions = await bscMinutesApi.approvedAdditions(activeMinutes.id);
+      if (generation !== loadGeneration.current) return;
+      const individualIds = new Set(rows.map((row) => row.id));
+      const collectiveIds = new Set(collectiveRows.map((row) => row.id));
+      const newRows = additions.rows.filter((row) => !individualIds.has(row.id));
+      const newCollectiveRows = additions.collectiveRows.filter((row) => !collectiveIds.has(row.id));
+      if (!newRows.length && !newCollectiveRows.length) {
+        toast.info('Không có BSC đã duyệt cần bổ sung.');
+        return;
+      }
+      setRows((current) => [...current, ...newRows.map((row) => ({
+        id: row.id, employeeName: row.employeeName, departmentId: row.departmentId, departmentName: row.departmentName,
+        officialScore: row.selfScore, officialGrade: row.selfGrade,
+        unitScore: row.unitScore, unitGrade: row.unitGrade, explanation: row.explanation,
+      }))]);
+      setCollectiveRows((current) => [...current, ...newCollectiveRows]);
+      setDirty(true);
+      toast.success(`Đã bổ sung ${newRows.length} BSC cá nhân và ${newCollectiveRows.length} BSC phòng ban. Bấm Lưu biên bản để lưu thay đổi.`);
+    } catch (cause) {
+      if (generation === loadGeneration.current) {
+        setSupplementError(cause instanceof Error ? cause.message : 'Không thể bổ sung BSC đã duyệt.');
+      }
+    } finally {
+      setAddingApproved(false);
+    }
+  };
+
   const printMinutes = async () => {
     setError('');
+    setSupplementError('');
     try {
       validateNumber();
       const persisted = dirty || !activeMinutes ? await persistMinutes() : activeMinutes;
@@ -373,6 +416,7 @@ export const BscMinutesPage: React.FC = () => {
     }
   };
   const savePdf = async () => {
+    setSupplementError('');
     if (!minutesDataReady) return;
 
     setExportingPdf(true);
@@ -400,12 +444,13 @@ export const BscMinutesPage: React.FC = () => {
         title="Biên bản họp đánh giá BSC"
         description="Mẫu biên bản được tự động điền từ toàn bộ BSC đã duyệt đánh giá trong kỳ của công ty."
         action={<div className="flex flex-wrap gap-2 print:hidden">
-          <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes} onClick={() => void loadSavedMinutes()}><FolderOpenIcon data-icon="inline-start" />Biên bản đã lưu</Button>
+          <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || addingApproved} onClick={() => void loadSavedMinutes()}><FolderOpenIcon data-icon="inline-start" />Biên bản đã lưu</Button>
           {canCreateMinutes && <>
-            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingRows || loadingSavedMinutes} onClick={reset}><RotateCcwIcon data-icon="inline-start" />{activeMinutes ? 'Khôi phục bản đã lưu' : 'Làm lại'}</Button>
-            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || !minutesDataReady} onClick={() => void save()}>{saving ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin" /> : <SaveIcon data-icon="inline-start" />}{saving ? 'Đang lưu…' : 'Lưu biên bản'}</Button>
-            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || !minutesDataReady} onClick={() => void savePdf()}>{exportingPdf ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin" /> : <FileDownIcon data-icon="inline-start" />}{exportingPdf ? 'Đang tạo PDF…' : 'Lưu PDF'}</Button>
-            <Button type="button" disabled={saving || exportingPdf || loadingSavedMinutes || !minutesDataReady} onClick={() => void printMinutes()}><PrinterIcon data-icon="inline-start" />In biên bản</Button>
+            {activeMinutes && <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || addingApproved || !minutesDataReady} onClick={() => void supplementApproved()}>{addingApproved ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin" /> : <ListPlusIcon data-icon="inline-start" />}{addingApproved ? 'Đang bổ sung…' : 'Bổ sung BSC đã duyệt'}</Button>}
+            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingRows || loadingSavedMinutes || addingApproved} onClick={reset}><RotateCcwIcon data-icon="inline-start" />{activeMinutes ? 'Khôi phục bản đã lưu' : 'Làm lại'}</Button>
+            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || addingApproved || !minutesDataReady} onClick={() => void save()}>{saving ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin" /> : <SaveIcon data-icon="inline-start" />}{saving ? 'Đang lưu…' : 'Lưu biên bản'}</Button>
+            <Button type="button" variant="outline" disabled={saving || exportingPdf || loadingSavedMinutes || addingApproved || !minutesDataReady} onClick={() => void savePdf()}>{exportingPdf ? <LoaderCircleIcon data-icon="inline-start" className="animate-spin" /> : <FileDownIcon data-icon="inline-start" />}{exportingPdf ? 'Đang tạo PDF…' : 'Lưu PDF'}</Button>
+            <Button type="button" disabled={saving || exportingPdf || loadingSavedMinutes || addingApproved || !minutesDataReady} onClick={() => void printMinutes()}><PrinterIcon data-icon="inline-start" />In biên bản</Button>
           </>}
         </div>}
       >
@@ -413,8 +458,9 @@ export const BscMinutesPage: React.FC = () => {
       </PageHeader>
 
       {error && <ErrorState error={error} onRetry={() => void loadRows(true)} />}
+      {supplementError && <ErrorState error={supplementError} onRetry={() => void supplementApproved()} />}
       {loadingOptions ? <LoadingState message="Đang chuẩn bị mẫu biên bản…" /> : <>
-        <fieldset disabled={!canCreateMinutes || saving || exportingPdf || loadingSavedMinutes} className="contents">
+        <fieldset disabled={!canCreateMinutes || saving || exportingPdf || loadingSavedMinutes || addingApproved} className="contents">
         <Card className="minutes-information-card">
           <CardHeader>
             <CardTitle>Thông tin biên bản</CardTitle>
