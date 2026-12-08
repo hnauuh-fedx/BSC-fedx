@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reportsApi } from '../reports-api';
 import { REPORT_GRADE_OPTIONS } from '../report-test-fixtures';
@@ -12,7 +12,8 @@ vi.mock('../../auth/components/permission-gate', () => ({
   PermissionGate: ({ children }: React.PropsWithChildren) => <>{children}</>,
 }));
 
-vi.mock('../reports-api', () => ({
+vi.mock('../reports-api', async importOriginal => ({
+  ...await importOriginal<typeof import('../reports-api')>(),
   reportsApi: {
     dashboard: vi.fn(),
     list: vi.fn(),
@@ -37,6 +38,7 @@ const options: ReportOptions = {
     { id: '00000000-0000-4000-8000-000000000011', name: 'Marketing' },
     { id: '00000000-0000-4000-8000-000000000012', name: 'Kinh doanh' },
   ],
+  workGroups: [{ id: 'group-sale', name: 'Sale', department_id: '00000000-0000-4000-8000-000000000011', archived_at: null }],
   employees: [
     { id: '00000000-0000-4000-8000-000000000021', employee_code: 'NV001', full_name: 'Nguyễn Văn A', department_id: '00000000-0000-4000-8000-000000000011' },
   ],
@@ -205,6 +207,34 @@ describe('ManagementBscOverviewPage filters', () => {
     expect(screen.getByText('12')).toBeVisible();
   });
 
+  it('refreshes quarterly data when only the work group changes and drills down with the same filters', async () => {
+    const user = userEvent.setup();
+    vi.mocked(reportsApi.dashboard).mockImplementation(async params => params?.year ? {
+      ...dashboard, notCreated: null, currentCycle: null, totalBsc: 3, employeeCount: 1,
+      scoreTrend: [{ cycleId: null, cycleName: 'Tháng 7', year: 2026, month: 7, approvedAverageScore: '90', approvedCount: 2 }],
+    } : dashboard);
+    function ReportProbe() {
+      return <p>{useLocation().search}</p>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/management/bsc-overview?year=2026&quarter=3&departmentId=' + options.departments[0].id]}>
+        <Routes>
+          <Route path="/management/bsc-overview" element={<ManagementBscOverviewPage/>}/>
+          <Route path="/reports/bsc" element={<ReportProbe/>}/>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByLabelText('Nhóm công việc'));
+    await user.click(await screen.findByRole('option', { name: 'Sale' }));
+    await waitFor(() => expect(reportsApi.dashboard).toHaveBeenLastCalledWith(expect.objectContaining({
+      year: 2026, quarter: 3, departmentId: options.departments[0].id, workGroupId: 'group-sale',
+    })));
+    expect(reportsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ year: 2026, quarter: 3, workGroupId: 'group-sale' }));
+    expect(screen.queryByText('Chưa tạo BSC')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Xem BSC tháng 7' }));
+    expect(await screen.findByText(/month=7/)).toHaveTextContent('workGroupId=group-sale');
+  });
+
   it('retries initialization after the options request fails', async () => {
     const user = userEvent.setup();
     vi.mocked(reportsApi.options)
@@ -220,6 +250,6 @@ describe('ManagementBscOverviewPage filters', () => {
     expect(await screen.findByText('Mất kết nối')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByLabelText('Kỳ BSC')).toBeVisible();
-    await waitFor(() => expect(reportsApi.options).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(reportsApi.options).toHaveBeenLastCalledWith(expect.objectContaining({ viewScope: 'MANAGEMENT', cycleId: options.cycles[0].id })));
   });
 });

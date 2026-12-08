@@ -19,7 +19,10 @@ import { BscReportFilters, FilterSelect, ReportFilterValues } from '../component
 import { BscReportMetrics } from '../components/bsc-report-metrics';
 import { BscReportTable } from '../components/bsc-report-table';
 import { reportsApi } from '../reports-api';
+import { downloadReportExcel } from '../report-download';
 import { ReportOptions, ReportRow, ReportSummary } from '../reports.types';
+import { ReportPeriodFields } from '../components/report-period-fields';
+import { reportScopeHeading, readReportPeriod, reportPeriodParams, writeReportPeriod, type ReportPeriod } from '../report-period';
 
 const PAGE_SIZE = 20;
 const ALL = 'ALL';
@@ -27,11 +30,12 @@ type ViewScope = 'PERSONAL' | 'MANAGEMENT';
 type ReportTab = 'overview' | 'list';
 type ReportViewState = ReportFilterValues & {
   tab: ReportTab;
-  cycleId: string;
+  period: ReportPeriod;
   page: number;
 };
 type ReportViewAction =
-  | { type: 'set-filter'; key: keyof ReportFilterValues | 'cycleId'; value: string }
+  | { type: 'set-filter'; key: keyof ReportFilterValues; value: string }
+  | { type: 'set-period'; value: ReportPeriod; showList?: boolean }
   | { type: 'set-tab'; value: ReportTab }
   | { type: 'set-page'; value: number }
   | { type: 'reset-management' }
@@ -39,7 +43,7 @@ type ReportViewAction =
 
 const initialReportViewState = (urlState: URLSearchParams): ReportViewState => ({
   tab: urlState.get('view') === 'list' ? 'list' : 'overview',
-  cycleId: urlState.get('cycleId') ?? ALL,
+  period: readReportPeriod(urlState),
   departmentId: urlState.get('departmentId') ?? ALL,
   workGroupId: urlState.get('workGroupId') ?? ALL,
   employeeId: urlState.get('employeeId') ?? ALL,
@@ -56,18 +60,21 @@ const reportViewReducer = (state: ReportViewState, action: ReportViewAction): Re
   if (action.type === 'set-filter') {
     const next = { ...state, [action.key]: action.value, page: 1 };
     if (action.key === 'departmentId') next.workGroupId = ALL;
-    if (action.key === 'departmentId' || action.key === 'workGroupId'
-      || (action.key === 'cycleId' && state.workGroupId !== ALL)) next.employeeId = ALL;
+    if (action.key === 'departmentId' || action.key === 'workGroupId') next.employeeId = ALL;
     return next;
+  }
+  if (action.type === 'set-period') {
+    return { ...state, period: action.value, page: 1, tab: action.showList ? 'list' : state.tab };
   }
   if (action.type === 'set-tab') return { ...state, tab: action.value };
   if (action.type === 'set-page') return { ...state, page: action.value };
   if (action.type === 'reset-management') {
-    return { ...state, departmentId: ALL, workGroupId: ALL, employeeId: ALL, search: '', page: 1 };
+    return { ...state, period: state.period.mode === 'cycle' ? state.period : { mode: 'cycle', cycleId: '' },
+      departmentId: ALL, workGroupId: ALL, employeeId: ALL, search: '', page: 1 };
   }
   return {
     ...state,
-    cycleId: ALL,
+    period: { mode: 'cycle', cycleId: '' },
     departmentId: ALL,
     workGroupId: ALL,
     employeeId: ALL,
@@ -105,27 +112,29 @@ const ReportScopeCard: React.FC<{
   scope: ViewScope | null;
   isManagement: boolean;
   userName: string;
-  cycleId: string;
+  period: ReportPeriod;
+  defaultCycleId: string;
   onScopeChange: (value: string) => void;
-  onCycleChange: (value: string) => void;
+  onPeriodChange: (value: ReportPeriod) => void;
 }> = ({
   options,
   scope,
   isManagement,
   userName,
-  cycleId,
+  period,
+  defaultCycleId,
   onScopeChange,
-  onCycleChange,
+  onPeriodChange,
 }) => (
   <Card>
     <CardHeader>
-      <CardTitle>Phạm vi và kỳ báo cáo</CardTitle>
+      <CardTitle>Phạm vi và thời gian báo cáo</CardTitle>
       <CardDescription>Phạm vi được backend giới hạn theo permission và assignment đang có hiệu lực.</CardDescription>
     </CardHeader>
     <CardContent>
-      <FieldGroup className="grid grid-cols-4 items-end gap-4">
+      <FieldGroup className="grid items-end gap-4 md:grid-cols-3 xl:grid-cols-5">
         {options?.capabilities.canViewPersonal && options.capabilities.canViewManagement && scope && (
-          <Field className="col-span-2">
+          <Field className="md:col-span-2">
             <FieldTitle id="report-scope-label">Phạm vi báo cáo</FieldTitle>
             <ToggleGroup
               type="single"
@@ -140,13 +149,14 @@ const ReportScopeCard: React.FC<{
             </ToggleGroup>
           </Field>
         )}
-        <FilterSelect
+        {isManagement ? <ReportPeriodFields id="report-period" cycles={options?.cycles ?? []}
+          defaultCycleId={defaultCycleId} value={period} onChange={onPeriodChange} allowAll/> : <FilterSelect
           id="report-cycle"
           label="Kỳ BSC"
-          value={cycleId}
-          onChange={onCycleChange}
+          value={period.mode === 'cycle' ? period.cycleId || ALL : ALL}
+          onChange={cycleId => onPeriodChange({ mode: 'cycle', cycleId })}
           options={optionsWithAll(options?.cycles ?? [], 'Tất cả kỳ')}
-        />
+        />}
         <Field>
           <FieldLabel>Phạm vi dữ liệu hiện tại</FieldLabel>
           <div className="flex h-9 items-center">
@@ -165,13 +175,14 @@ export const BscReportPage: React.FC = () => {
   const scopeOptionsRequestId = useRef(0);
   const [requestedScope] = useState(() => urlState.get('viewScope'));
   const [options, setOptions] = useState<ReportOptions | null>(null);
+  const [defaultCycleId, setDefaultCycleId] = useState('');
   const [scope, setScope] = useState<ViewScope | null>(null);
   const [summary, setSummary] = useState<ReportSummary | null>(null);
   const [items, setItems] = useState<ReportRow[]>([]);
   const [viewState, dispatchView] = useReducer(reportViewReducer, urlState, initialReportViewState);
   const {
     tab,
-    cycleId,
+    period,
     departmentId,
     workGroupId,
     employeeId,
@@ -213,30 +224,42 @@ export const BscReportPage: React.FC = () => {
       .finally(() => setLoadingOptions(false));
   }, [optionsReload, requestedScope]);
 
-  const optionsGroupId = scope === 'MANAGEMENT' && workGroupId !== ALL ? workGroupId : undefined;
-  const optionsDepartmentId = optionsGroupId && departmentId !== ALL ? departmentId : undefined;
-  const optionsCycleId = optionsGroupId && cycleId !== ALL ? cycleId : undefined;
+  const reportPeriod: ReportPeriod = useMemo(() => {
+    if (scope !== 'MANAGEMENT') return period.mode === 'cycle' ? period : { mode: 'cycle', cycleId: '' };
+    return period.mode === 'cycle' && !period.cycleId
+      ? { mode: 'cycle', cycleId: defaultCycleId } : period;
+  }, [scope, period, defaultCycleId]);
+  const reportReady = scope !== 'MANAGEMENT' || reportPeriod.mode !== 'cycle' || Boolean(reportPeriod.cycleId);
+  const timeFilters = useMemo(() => reportPeriodParams(reportPeriod), [reportPeriod]);
+  const employeeOptions = useMemo(() => scope === 'MANAGEMENT' ? {
+    viewScope: scope, ...timeFilters,
+    departmentId: departmentId === ALL ? undefined : departmentId,
+    workGroupId: workGroupId === ALL ? undefined : workGroupId,
+  } : { viewScope: scope ?? undefined }, [scope, timeFilters, departmentId, workGroupId]);
 
   useEffect(() => {
     if (!scope) return;
     const currentRequest = ++scopeOptionsRequestId.current;
     setError('');
-    reportsApi.options(optionsGroupId
-      ? { viewScope: scope, workGroupId: optionsGroupId, departmentId: optionsDepartmentId, cycleId: optionsCycleId }
-      : { viewScope: scope })
+    reportsApi.options(employeeOptions)
       .then(result => {
-        if (currentRequest === scopeOptionsRequestId.current) setOptions(result);
+        if (currentRequest !== scopeOptionsRequestId.current) return;
+        setOptions(result);
+        if (scope === 'MANAGEMENT') {
+          setDefaultCycleId(result.currentCycleId ?? result.cycles.find(cycle => cycle.status === 'OPEN')?.id
+            ?? result.cycles[0]?.id ?? ALL);
+        }
       })
       .catch(cause => {
         if (currentRequest === scopeOptionsRequestId.current) {
           setError(cause instanceof Error ? cause.message : 'Không thể tải bộ lọc theo phạm vi báo cáo.');
         }
       });
-  }, [scope, scopeOptionsReload, optionsGroupId, optionsDepartmentId, optionsCycleId]);
+  }, [scope, scopeOptionsReload, employeeOptions]);
 
   const filters = useMemo(() => ({
     viewScope: scope ?? undefined,
-    cycleId: cycleId === ALL ? '' : cycleId,
+    ...timeFilters,
     departmentId: scope === 'MANAGEMENT' && departmentId !== ALL ? departmentId : '',
     workGroupId: scope === 'MANAGEMENT' && workGroupId !== ALL ? workGroupId : undefined,
     employeeId: scope === 'MANAGEMENT' && employeeId !== ALL ? employeeId : '',
@@ -244,10 +267,10 @@ export const BscReportPage: React.FC = () => {
     evaluationStatus: evaluationStatus === ALL ? '' : evaluationStatus,
     finalGrade: finalGrade === ALL ? '' : finalGrade,
     search: scope === 'MANAGEMENT' ? debouncedSearch : '',
-  }), [scope, cycleId, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, debouncedSearch]);
+  }), [scope, timeFilters, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, debouncedSearch]);
 
   useEffect(() => {
-    if (!scope) return;
+    if (!scope || !reportReady) return;
     const currentRequest = ++requestId.current;
     setLoading(true);
     setError('');
@@ -270,14 +293,14 @@ export const BscReportPage: React.FC = () => {
       .finally(() => {
         if (currentRequest === requestId.current) setLoading(false);
       });
-  }, [filters, sortBy, sortOrder, page, reload, scope]);
+  }, [filters, sortBy, sortOrder, page, reload, scope, reportReady]);
 
   useEffect(() => {
-    if (!scope) return;
+    if (!scope || !reportReady) return;
     const next = new URLSearchParams();
     next.set('view', tab);
     next.set('viewScope', scope);
-    if (cycleId !== ALL) next.set('cycleId', cycleId);
+    writeReportPeriod(next, reportPeriod);
     if (scope === 'MANAGEMENT' && departmentId !== ALL) next.set('departmentId', departmentId);
     if (scope === 'MANAGEMENT' && workGroupId !== ALL) next.set('workGroupId', workGroupId);
     if (scope === 'MANAGEMENT' && employeeId !== ALL) next.set('employeeId', employeeId);
@@ -289,7 +312,7 @@ export const BscReportPage: React.FC = () => {
     if (sortOrder !== 'desc') next.set('sortOrder', sortOrder);
     if (page > 1) next.set('page', String(page));
     setUrlState(next, { replace: true });
-  }, [scope, tab, cycleId, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, search, sortBy, sortOrder, page, setUrlState]);
+  }, [scope, tab, reportReady, reportPeriod, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, search, sortBy, sortOrder, page, setUrlState]);
 
   const changeScope = (value: string) => {
     setScope(value as ViewScope);
@@ -306,13 +329,7 @@ export const BscReportPage: React.FC = () => {
     setExporting(true);
     setError('');
     try {
-      const result = await reportsApi.export({ ...filters, sortBy, sortOrder });
-      const url = URL.createObjectURL(result.blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = result.fileName;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      await downloadReportExcel({ ...filters, sortBy, sortOrder });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thể xuất Excel.');
     } finally {
@@ -321,7 +338,7 @@ export const BscReportPage: React.FC = () => {
   };
 
   const activeFilterCount = [
-    cycleId,
+    reportPeriod.mode !== 'cycle' || (reportPeriod.cycleId && reportPeriod.cycleId !== ALL) ? 'TIME' : ALL,
     scope === 'MANAGEMENT' ? departmentId : ALL,
     scope === 'MANAGEMENT' ? workGroupId : ALL,
     scope === 'MANAGEMENT' ? employeeId : ALL,
@@ -331,10 +348,23 @@ export const BscReportPage: React.FC = () => {
   ].filter(value => value !== ALL).length + (scope === 'MANAGEMENT' && search ? 1 : 0);
 
   const isManagement = scope === 'MANAGEMENT';
+  const selectTrendMonth = (month: number) => {
+    if (reportPeriod.mode !== 'cycle') {
+      dispatchView({ type: 'set-period', value: { ...reportPeriod, month }, showList: true });
+    }
+  };
+  const reportFilters = <BscReportFilters
+    options={options}
+    isManagement={isManagement}
+    values={{ departmentId, workGroupId, employeeId, search, planStatus, evaluationStatus, finalGrade, sortBy, sortOrder }}
+    activeFilterCount={activeFilterCount}
+    onChange={updateListFilter}
+    onReset={resetFilters}
+  />;
   const title = scope === 'PERSONAL' ? 'Báo cáo BSC cá nhân' : 'Báo cáo BSC đơn vị';
   const description = scope === 'PERSONAL'
     ? 'Theo dõi tiến độ, kết quả và xếp loại BSC của bạn qua các kỳ.'
-    : 'Tổng hợp tiến độ và kết quả BSC trong phạm vi đơn vị được giao.';
+    : 'Tổng hợp tiến độ và kết quả BSC · ' + reportScopeHeading(reportPeriod, options, filters);
 
   if (loadingOptions) return <main><LoadingState message="Đang chuẩn bị báo cáo…"/></main>;
   if (!options && error) {
@@ -349,7 +379,7 @@ export const BscReportPage: React.FC = () => {
         action={scope && (scope === 'PERSONAL'
           ? options?.capabilities.canExportPersonal
           : options?.capabilities.canExportManagement) && (
-          <Button disabled={exporting || !scope} aria-busy={exporting} onClick={() => void exportExcel()}>
+          <Button disabled={exporting || loading || !reportReady || search.trim() !== debouncedSearch.trim()} aria-busy={exporting} onClick={() => void exportExcel()}>
             {exporting ? <Spinner data-icon="inline-start"/> : <DownloadIcon data-icon="inline-start"/>}
             {exporting ? 'Đang xuất…' : 'Xuất Excel'}
           </Button>
@@ -375,10 +405,13 @@ export const BscReportPage: React.FC = () => {
         scope={scope}
         isManagement={isManagement}
         userName={user?.fullName ?? 'Cá nhân'}
-        cycleId={cycleId}
+        period={reportPeriod}
+        defaultCycleId={defaultCycleId}
         onScopeChange={changeScope}
-        onCycleChange={value => dispatchView({ type: 'set-filter', key: 'cycleId', value })}
+        onPeriodChange={value => dispatchView({ type: 'set-period', value })}
       />
+
+      {isManagement && reportFilters}
 
       <Tabs value={tab} onValueChange={value => dispatchView({ type: 'set-tab', value: value as ReportTab })}>
         <TabsList variant="line" aria-label="Chế độ xem báo cáo">
@@ -391,21 +424,15 @@ export const BscReportPage: React.FC = () => {
             <>
               <BscReportMetrics summary={summary} isManagement={isManagement}/>
               <Suspense fallback={<ChartLoadingState/>}>
-                <LazyBscReportCharts summary={summary} isManagement={isManagement}/>
+                <LazyBscReportCharts summary={summary} isManagement={isManagement}
+                  onMonthSelect={reportPeriod.mode === 'cycle' ? undefined : selectTrendMonth}/>
               </Suspense>
             </>
           )}
         </TabsContent>
 
         <TabsContent value="list" className="flex flex-col gap-5 pt-3">
-          <BscReportFilters
-            options={options}
-            isManagement={isManagement}
-            values={{ departmentId, workGroupId, employeeId, search, planStatus, evaluationStatus, finalGrade, sortBy, sortOrder }}
-            activeFilterCount={activeFilterCount}
-            onChange={updateListFilter}
-            onReset={resetFilters}
-          />
+          {!isManagement && reportFilters}
 
           <div className="flex items-center justify-between gap-4" role="status">
             <Badge variant="secondary">

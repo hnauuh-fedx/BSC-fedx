@@ -16,6 +16,7 @@ import {
 } from './reports.constants';
 import { BscDashboardQueryDto, BscReportFilterDto, BscReportQueryDto } from './reports.dto';
 import { buildBscDetailWorkbook } from './bsc-detail-workbook';
+import { assertReportPeriod, calendarCycleWhere, reportMonthRange, reportPeriodLabel } from './report-period';
 
 const PLAN_STATUSES = ['DRAFT', 'SUBMITTED', 'RETURNED', 'APPROVED', 'REOPENED'] as const;
 const EVALUATION_STATUSES = ['NOT_STARTED', 'DRAFT', 'SUBMITTED', 'RETURNED', 'APPROVED', 'REOPENED'] as const;
@@ -23,6 +24,8 @@ const WORKFLOW_STATUS_LABELS: Record<string, string> = {
   NOT_STARTED: 'Chưa bắt đầu', DRAFT: 'Nháp', SUBMITTED: 'Đã nộp / Chờ duyệt',
   RETURNED: 'Trả lại chỉnh sửa', APPROVED: 'Đã duyệt', REOPENED: 'Được mở lại',
 };
+
+const cycleSelect = { id: true, code: true, name: true, year: true, month: true, status: true } as const;
 
 const reportSelect = {
   id: true, bsc_code: true, employee_id: true, department_id: true, cycle_id: true,
@@ -63,15 +66,17 @@ export class BscReportsService {
 
   private async summaryWithAccess(actor: AuthUser, query: BscReportFilterDto, access: ReportAccess) {
     const where = await this.where(actor, query, access);
-    const trendQuery = Object.assign(new BscReportFilterDto(), query, { cycleId: undefined });
-    const trendWhere = await this.where(actor, trendQuery, access);
+    const scoreTrendQuery = query.year
+      ? this.monthlyScoreTrend(where, query)
+      : this.where(actor, { ...query, cycleId: undefined }, access).then(trendWhere => this.scoreTrend(trendWhere));
     const approvedWhere: Prisma.employee_bscWhereInput = { AND: [where, { evaluation_status: 'APPROVED', final_score: { not: null }, final_grade: { not: null } }] };
     const sharedPlanQueue = hasGlobalDirectorPermission(actor, DIRECTOR_REVIEW_PERMISSIONS.PLAN);
     const sharedEvaluationQueue = hasGlobalDirectorPermission(actor, DIRECTOR_REVIEW_PERMISSIONS.EVALUATION);
     const sharedReopenQueue = hasGlobalDirectorPermission(actor, DIRECTOR_REVIEW_PERMISSIONS.REOPEN);
     const assignedBscWhere: Prisma.employee_bscWhereInput = { AND: [where, this.activeManagerWhere(actor.id)] };
-    const [totalBsc, planGroups, evaluationGroups, gradeGroups, average, pendingPlanReviews, pendingEvaluationReviews, pendingReopenRequests, departmentProgress, scoreTrend] = await Promise.all([
+    const [totalBsc, employees, planGroups, evaluationGroups, gradeGroups, average, pendingPlanReviews, pendingEvaluationReviews, pendingReopenRequests, departmentProgress, scoreTrend] = await Promise.all([
       this.prisma.employee_bsc.count({ where }),
+      this.prisma.employee_bsc.groupBy({ by: ['employee_id'], where }),
       this.prisma.employee_bsc.groupBy({ by: ['plan_status'], where, _count: { _all: true } }),
       this.prisma.employee_bsc.groupBy({ by: ['evaluation_status'], where, _count: { _all: true } }),
       this.prisma.employee_bsc.groupBy({ by: ['final_grade'], where: approvedWhere, _count: { _all: true } }),
@@ -80,13 +85,14 @@ export class BscReportsService {
       this.prisma.bsc_approval_steps.count({ where: { ...(sharedEvaluationQueue ? {} : { approver_id: actor.id }), stage: 'EVALUATION', status: 'PENDING', employee_bsc: { is: sharedEvaluationQueue ? where : assignedBscWhere } } }),
       this.prisma.bsc_unlock_requests.count({ where: { status: 'PENDING', ...(sharedReopenQueue ? {} : { reviewer_id: actor.id }), employee_bsc: sharedReopenQueue ? where : assignedBscWhere } }),
       this.departmentProgress(where),
-      this.scoreTrend(trendWhere),
+      scoreTrendQuery,
     ]);
     const gradeDistribution = this.countMap(BSC_CLASSIFICATIONS, gradeGroups.map(row => [row.final_grade ?? '', row._count._all]));
     const legacyGradeCount = gradeGroups.find(row => row.final_grade === LEGACY_BSC_REPORT_GRADE)?._count._all ?? 0;
     if (legacyGradeCount > 0) gradeDistribution[LEGACY_BSC_REPORT_GRADE] = legacyGradeCount;
     return {
       totalBsc,
+      employeeCount: employees.length,
       planStatusCounts: this.countMap(PLAN_STATUSES, planGroups.map(row => [row.plan_status, row._count._all])),
       evaluationStatusCounts: this.countMap(EVALUATION_STATUSES, evaluationGroups.map(row => [row.evaluation_status, row._count._all])),
       pendingPlanReviews,
@@ -101,18 +107,15 @@ export class BscReportsService {
 
   async dashboard(actor: AuthUser, query: BscDashboardQueryDto) {
     const access = await this.reportAccess(actor);
-    const cycleSelect = { id: true, code: true, name: true, year: true, month: true, status: true } as const;
-    const now = new Date();
+    assertReportPeriod(query);
     const cycle = query.cycleId
       ? await this.prisma.bsc_cycles.findUnique({ where: { id: query.cycleId }, select: cycleSelect })
-      : await this.prisma.bsc_cycles.findFirst({ where: {
-        status: 'OPEN', start_date: { lte: now },
-      }, orderBy: { start_date: 'desc' }, select: cycleSelect })
-        ?? await this.prisma.bsc_cycles.findFirst({ where: { status: 'OPEN' }, orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }], select: cycleSelect });
+      : query.year ? null : await this.currentCycle();
     if (query.cycleId && !cycle) {
       throw new BadRequestException({ code: 'BSC_CYCLE_NOT_FOUND', message: 'Không tìm thấy kỳ BSC đã chọn.' });
     }
     if (access.personal && !access.management) {
+      if (query.year) throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Tổng quan nhiều kỳ chỉ áp dụng cho báo cáo quản lý.' });
       const active = this.activeOrganizationWhere();
       const [recentRecords, currentRecord] = await Promise.all([
         this.prisma.employee_bsc.findMany({ where: { AND: [{ employee_id: actor.id }, active] }, select: reportSelect, orderBy: { created_at: 'desc' }, take: 6 }),
@@ -133,13 +136,24 @@ export class BscReportsService {
     return {
       kind: 'MANAGEMENT',
       currentCycle: cycle,
-      notCreated: cycle ? await this.notCreated(cycle.id, access, query) : 0,
+      notCreated: query.year ? null : cycle ? await this.notCreated(cycle.id, access, query) : 0,
       grades: BSC_REPORT_GRADE_OPTIONS,
       ...summary,
     };
   }
 
+  private async currentCycle() {
+    return await this.prisma.bsc_cycles.findFirst({
+      where: { status: 'OPEN', start_date: { lte: new Date() } },
+      orderBy: { start_date: 'desc' }, select: cycleSelect,
+    }) ?? await this.prisma.bsc_cycles.findFirst({
+      where: { status: 'OPEN' },
+      orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }], select: cycleSelect,
+    });
+  }
+
   async options(actor: AuthUser, query: BscReportFilterDto = new BscReportFilterDto()) {
+    assertReportPeriod(query);
     const access = await this.reportAccess(actor);
     const scope = this.scopeWhere(actor, access, query.viewScope);
     const canExportPersonal = access.personal && access.exportScope !== null && (
@@ -164,7 +178,7 @@ export class BscReportsService {
         ? { status: 'ACTIVE' }
         : { id: { in: access.departmentIds }, status: 'ACTIVE' };
       const employeeScope = await this.managementEmployeeOptionsWhere(actor, query, access);
-      const [cycles, departments, employees, workGroups] = await Promise.all([
+      const [cycles, departments, employees, workGroups, currentCycle] = await Promise.all([
         this.prisma.bsc_cycles.findMany({ orderBy: [{ year: 'desc' }, { month: 'desc' }], select: { id: true, code: true, name: true, year: true, month: true, status: true } }),
         this.prisma.departments.findMany({ where: departmentScope, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
         this.prisma.users.findMany({ where: employeeScope, orderBy: { full_name: 'asc' }, select: { id: true, employee_code: true, full_name: true, department_id: true } }),
@@ -173,8 +187,9 @@ export class BscReportsService {
           select: { id: true, name: true, department_id: true, archived_at: true },
           orderBy: { name: 'asc' },
         }),
+        this.currentCycle(),
       ]);
-      return { capabilities, grades: BSC_REPORT_GRADE_OPTIONS, cycles, departments, employees, workGroups };
+      return { capabilities, grades: BSC_REPORT_GRADE_OPTIONS, cycles, departments, employees, workGroups, currentCycleId: currentCycle?.id ?? null };
     }
     const bscs = await this.prisma.employee_bsc.findMany({ where: { AND: [scope, this.activeOrganizationWhere()] }, distinct: ['employee_id'], select: { employee_id: true, department_id: true } });
     const employeeIds = bscs.map(row => row.employee_id);
@@ -238,7 +253,13 @@ export class BscReportsService {
     workbook.creator = 'BSC Management'; workbook.created = new Date();
     const sheet = workbook.addWorksheet('BSC Report', { views: [{ state: 'frozen', ySplit: 5 }] });
     sheet.mergeCells('A1:O1'); sheet.getCell('A1').value = 'BÁO CÁO TỔNG HỢP BSC'; sheet.getCell('A1').font = { bold: true, size: 16 };
-    sheet.mergeCells('A2:O2'); sheet.getCell('A2').value = `Kỳ: ${cycle?.name ?? 'Tất cả kỳ'}`;
+    const headerScope = [
+      reportPeriodLabel(query, cycle?.name),
+      query.departmentId ? rows[0]?.departmentName ?? 'Phòng ban đã chọn' : null,
+      query.workGroupId ? [...new Set(rows.map(row => row.workGroupName))].join(' / ') || 'Nhóm đã chọn' : null,
+      query.employeeId ? rows[0]?.employeeName ?? 'Nhân viên đã chọn' : null,
+    ].filter(Boolean).join(' · ');
+    sheet.mergeCells('A2:O2'); sheet.getCell('A2').value = 'Phạm vi: ' + headerScope;
     sheet.mergeCells('A3:O3'); sheet.getCell('A3').value = `Thời gian xuất: ${new Date().toISOString()}`;
     const headers = ['Mã nhân viên', 'Họ tên', 'Phòng ban', 'Chức danh', 'Quản lý trực tiếp', 'Kỳ BSC', 'Trạng thái kế hoạch', 'Trạng thái đánh giá', 'Tổng tỷ trọng', 'Số KPI', 'Final score', 'Final grade', 'Ngày duyệt kế hoạch', 'Ngày duyệt đánh giá', 'Nhóm công việc'];
     const header = sheet.addRow([]); const headerRow = sheet.addRow(headers); void header;
@@ -250,13 +271,18 @@ export class BscReportsService {
     await this.prisma.audit_logs.create({ data: { user_id: actor.id, module: 'bsc', entity_type: 'bsc_report', action: 'BSC_REPORT_EXPORTED',
       ip_address: metadata.ipAddress, user_agent: metadata.userAgent,
       new_data: { filters: this.safeFilters(query), format: 'xlsx', rowCount: rows.length, exportedAt: new Date().toISOString() } } });
-    return { buffer: Buffer.from(bytes), fileName: `bsc-report-${new Date().toISOString().slice(0, 10)}.xlsx` };
+    const periodFileSuffix = query.month ? 'thang-' + query.month + '-' + query.year
+      : query.quarter ? 'quy-' + query.quarter + '-' + query.year
+      : query.year ? 'nam-' + query.year : new Date().toISOString().slice(0, 10);
+    return { buffer: Buffer.from(bytes), fileName: 'bsc-report-' + periodFileSuffix + '.xlsx' };
   }
 
   private async where(actor: AuthUser, query: BscReportFilterDto, access: ReportAccess): Promise<Prisma.employee_bscWhereInput> {
+    assertReportPeriod(query);
     if (query.departmentId) await this.assertDepartmentAccess(actor, query.departmentId, access);
     const filters: Prisma.employee_bscWhereInput[] = [this.scopeWhere(actor, access, query.viewScope), this.activeOrganizationWhere()];
     if (query.cycleId) filters.push({ cycle_id: query.cycleId });
+    if (query.year) filters.push({ bsc_cycles: calendarCycleWhere(query) });
     if (query.departmentId) filters.push({ department_id: query.departmentId });
     if (query.employeeId) filters.push({ employee_id: query.employeeId });
     if (query.workGroupId) {
@@ -279,19 +305,22 @@ export class BscReportsService {
   }
 
   private async managementEmployeeOptionsWhere(actor: AuthUser, query: BscReportFilterDto, access: ReportAccess): Promise<Prisma.usersWhereInput> {
-    if (!query.workGroupId) return this.eligibleManagementUsersWhere(access);
+    const department = query.departmentId ? { department_id: query.departmentId } : {};
+    if (!query.workGroupId && !query.cycleId && !query.year && !query.departmentId) {
+      return this.eligibleManagementUsersWhere(access);
+    }
+    const { cycleId, year, quarter, month, departmentId, workGroupId } = query;
     const where = await this.where(actor, {
-      viewScope: 'MANAGEMENT', cycleId: query.cycleId, departmentId: query.departmentId, workGroupId: query.workGroupId,
+      viewScope: 'MANAGEMENT', cycleId, year, quarter, month, departmentId, workGroupId,
     }, access);
-    const matches = await this.prisma.employee_bsc.findMany({
-      where, distinct: ['employee_id'], select: { employee_id: true },
-    });
+    const matchingEmployees = { employee_bsc_employee_bsc_employee_idTousers: { some: where } };
+    if (year) return matchingEmployees;
     const currentMembers = this.eligibleManagementUsersWhere(access, [
-      { work_group: { id: query.workGroupId, archived_at: null } },
-      ...(query.departmentId ? [{ department_id: query.departmentId }] : []),
-      ...(query.cycleId ? [{ employee_bsc_employee_bsc_employee_idTousers: { none: { cycle_id: query.cycleId } } }] : []),
+      department,
+      ...(workGroupId ? [{ work_group: { id: workGroupId, archived_at: null } }] : []),
+      ...(cycleId ? [{ employee_bsc_employee_bsc_employee_idTousers: { none: { cycle_id: cycleId } } }] : []),
     ]);
-    return { OR: [{ id: { in: matches.map(row => row.employee_id) } }, currentMembers] };
+    return { OR: [matchingEmployees, currentMembers] };
   }
 
   private workGroupName(record: ReportRecord): string {
@@ -414,6 +443,46 @@ export class BscReportsService {
       .slice(-12);
   }
 
+  private async monthlyScoreTrend(where: Prisma.employee_bscWhereInput, query: BscReportFilterDto) {
+    const [cycles, approvals] = await Promise.all([
+      this.prisma.bsc_cycles.findMany({
+        where: calendarCycleWhere(query), select: { id: true, month: true },
+      }),
+      this.prisma.employee_bsc.groupBy({
+        by: ['cycle_id', 'final_grade'],
+        where: { AND: [where, { evaluation_status: 'APPROVED' }] },
+        _sum: { final_score: true },
+        _count: { _all: true, final_score: true },
+      }),
+    ]);
+    const monthByCycle = new Map(cycles.map(cycle => [cycle.id, cycle.month]));
+    const totalsByMonth = new Map<number, { score: Prisma.Decimal; scored: number; approved: number }>();
+    for (const row of approvals) {
+      const month = monthByCycle.get(row.cycle_id);
+      if (!month) continue;
+      const totals = totalsByMonth.get(month) ?? { score: new Prisma.Decimal(0), scored: 0, approved: 0 };
+      if (row.final_grade !== null) {
+        totals.score = totals.score.plus(row._sum.final_score ?? 0);
+        totals.scored += row._count.final_score;
+      }
+      totals.approved += row._count._all;
+      totalsByMonth.set(month, totals);
+    }
+    const [start, end] = reportMonthRange(query);
+    return Array.from({ length: end - start + 1 }, (_, index) => {
+      const month = start + index;
+      const totals = totalsByMonth.get(month);
+      return {
+        cycleId: null,
+        cycleName: 'Tháng ' + month,
+        year: query.year!,
+        month,
+        approvedAverageScore: totals?.scored ? totals.score.div(totals.scored).toString() : null,
+        approvedCount: totals?.approved ?? 0,
+      };
+    });
+  }
+
   private async notCreated(cycleId: string, access: ReportAccess, query: BscReportFilterDto) {
     const filters: Prisma.usersWhereInput[] = [];
     if (query.workGroupId) filters.push({ work_group: { id: query.workGroupId, archived_at: null } });
@@ -500,6 +569,6 @@ export class BscReportsService {
       throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Bạn không có quyền truy cập đơn vị này.' });
     }
   }
-  private safeFilters(query: BscReportFilterDto) { return { viewScope: query.viewScope, cycleId: query.cycleId, departmentId: query.departmentId, employeeId: query.employeeId, workGroupId: query.workGroupId, planStatus: query.planStatus, evaluationStatus: query.evaluationStatus, finalGrade: query.finalGrade, search: query.search?.slice(0, 100) }; }
+  private safeFilters(query: BscReportFilterDto) { return { viewScope: query.viewScope, cycleId: query.cycleId, year: query.year, quarter: query.quarter, month: query.month, departmentId: query.departmentId, employeeId: query.employeeId, workGroupId: query.workGroupId, planStatus: query.planStatus, evaluationStatus: query.evaluationStatus, finalGrade: query.finalGrade, search: query.search?.slice(0, 100) }; }
   private statusLabel(status: string) { return WORKFLOW_STATUS_LABELS[status] ?? status; }
 }

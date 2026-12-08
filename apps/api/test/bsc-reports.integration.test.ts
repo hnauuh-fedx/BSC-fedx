@@ -420,6 +420,77 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       assert.deepEqual(report.body.items.map((item: { employeeId: string; workGroupName: string }) => [item.employeeId, item.workGroupName]), [[employee.id, 'Sale']]);
     });
 
+    await t.test('calendar periods share the same records, distinct employees, monthly trend and Excel scope', async () => {
+      const makeCalendarCycle = (suffix: string, year: number, month: number) => prisma.bsc_cycles.create({
+        data: {
+          code: marker + '_' + suffix, name: suffix, cycle_type: 'MONTH', year, month,
+          start_date: new Date(Date.UTC(year, month - 1, 1)), end_date: new Date(Date.UTC(year, month, 0)),
+          status: 'OPEN', created_by: admin.id,
+        },
+      });
+      const march = await makeCalendarCycle('MARCH', 2099, 3);
+      const secondMarch = await makeCalendarCycle('MARCH_EXTRA', 2099, 3);
+      const april = await makeCalendarCycle('APRIL', 2099, 4);
+      const nextJanuary = await makeCalendarCycle('JAN_NEXT', 2100, 1);
+      const marchBsc = await makeBsc('MARCH_BSC', employee2, manager, { plan: 'APPROVED', evaluation: 'APPROVED', score: 80, grade: 'B', cycleId: march.id });
+      const secondMarchBsc = await makeBsc('MARCH_EXTRA_BSC', employee, manager, { plan: 'APPROVED', evaluation: 'APPROVED', score: 100, grade: 'A', cycleId: secondMarch.id });
+      const aprilBsc = await makeBsc('APRIL_BSC', employee, manager, { plan: 'APPROVED', evaluation: 'APPROVED', score: 83, grade: 'B', cycleId: april.id });
+      const nextJanuaryBsc = await makeBsc('NEXT_JAN_BSC', employee2, manager, { plan: 'APPROVED', evaluation: 'APPROVED', score: 97, grade: 'A', cycleId: nextJanuary.id });
+      const group = await prisma.work_groups.create({ data: { department_id: department.id, name: 'Sale theo kỳ', name_key: 'sale theo kỳ' } });
+      await prisma.employee_bsc.updateMany({
+        where: { OR: [
+          { employee_id: employee.id, cycle_id: { in: [cycle.id, otherCycle.id] } },
+          { id: { in: [marchBsc.id, secondMarchBsc.id, aprilBsc.id, nextJanuaryBsc.id] } },
+        ] },
+        data: { work_group_snapshot_id: group.id, work_group_snapshot_name: group.name, work_group_captured_at: new Date() },
+      });
+
+      const filters = { viewScope: 'MANAGEMENT', departmentId: department.id, workGroupId: group.id, year: 2099, quarter: 1 };
+      const header = auth(tokens.manager);
+      const list = await request(server).get('/bsc-reports').query(filters).set(header).expect(200);
+      assert.equal(list.body.total, 4);
+      const summary = await request(server).get('/bsc-reports/summary').query(filters).set(header).expect(200);
+      assert.equal(summary.body.totalBsc, list.body.total);
+      assert.equal(summary.body.employeeCount, 2);
+      assert.deepEqual(summary.body.scoreTrend.map((point: { month: number; approvedCount: number; approvedAverageScore: string }) =>
+        [point.month, point.approvedCount, point.approvedAverageScore]), [[1, 1, '100'], [2, 1, '90'], [3, 2, '90']]);
+      const dashboard = await request(server).get('/bsc-reports/dashboard').query(filters).set(header).expect(200);
+      assert.equal(dashboard.body.totalBsc, 4);
+      assert.equal(dashboard.body.notCreated, null);
+      assert.equal(dashboard.body.currentCycle, null);
+      const options = await request(server).get('/bsc-reports/options').query(filters).set(header).expect(200);
+      assert.deepEqual(new Set(options.body.employees.map((item: { id: string }) => item.id)), new Set([employee.id, employee2.id]));
+
+      const month = await request(server).get('/bsc-reports').query({ ...filters, month: 3, employeeId: employee.id }).set(header).expect(200);
+      assert.deepEqual(month.body.items.map((item: { id: string }) => item.id), [secondMarchBsc.id]);
+      const annual = await request(server).get('/bsc-reports/summary').query({
+        viewScope: 'MANAGEMENT', year: filters.year, departmentId: department.id, workGroupId: group.id,
+      }).set(header).expect(200);
+      assert.equal(annual.body.totalBsc, 5);
+      assert.equal(annual.body.scoreTrend.length, 12);
+      assert.equal(annual.body.scoreTrend[4].approvedCount, 0);
+      assert.equal(annual.body.scoreTrend[4].approvedAverageScore, null);
+
+      const exported = await request(server).get('/bsc-reports/export').query(filters).set(header).buffer(true)
+        .parse((response, callback) => {
+          const chunks: Buffer[] = [];
+          response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+          response.on('end', () => callback(null, Buffer.concat(chunks)));
+        }).expect(200);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(exported.body);
+      const sheet = workbook.getWorksheet('BSC Report');
+      assert.ok(sheet);
+      assert.match(String(sheet.getCell('A2').value), /Quý 1\/2099.*Sale theo kỳ/);
+      assert.equal(sheet.actualRowCount, 8);
+      assert.match(exported.headers['content-disposition'], /bsc-report-quy-1-2099\.xlsx/);
+
+      await request(server).get('/bsc-reports').query(filters).set(auth(tokens.outsideManager)).expect(403);
+      await request(server).get('/bsc-reports').query({ quarter: 1 }).set(header).expect(400);
+      await request(server).get('/bsc-reports/options').query({ ...filters, month: 4 }).set(header).expect(400);
+      await request(server).get('/bsc-reports/export').query({ ...filters, cycleId: cycle.id }).set(header).expect(400);
+    });
+
     await t.test('ADMIN has no implicit report access', async () => {
       await request(server).get('/bsc-reports').set(auth(tokens.admin)).expect(403);
       await request(server).get('/bsc-reports/dashboard').set(auth(tokens.admin)).expect(403);

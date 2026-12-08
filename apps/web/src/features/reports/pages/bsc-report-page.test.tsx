@@ -236,8 +236,43 @@ describe('BscReportPage desktop report', () => {
 
     expect(await screen.findByText('Không thể tải bộ lọc phạm vi.')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Thử lại' }));
-    await waitFor(() => expect(reportsApi.options).toHaveBeenCalledTimes(3));
-    expect(reportsApi.options).toHaveBeenLastCalledWith({ viewScope: 'MANAGEMENT' });
+    await waitFor(() => expect(reportsApi.options).toHaveBeenLastCalledWith(expect.objectContaining({ viewScope: 'MANAGEMENT', cycleId: 'cycle-1' })));
+  });
+
+  it('uses the scoped current cycle before loading reports when a future cycle is also open', async () => {
+    const capabilities: ReportOptions['capabilities'] = {
+      ...personalOptions.capabilities, canViewManagement: true, defaultScope: 'MANAGEMENT',
+    };
+    const futureCycle = { ...personalOptions.cycles[0], id: 'future-cycle', name: 'Kỳ tương lai', month: 8 };
+    const cycles = [futureCycle, ...personalOptions.cycles];
+    vi.mocked(reportsApi.options)
+      .mockResolvedValueOnce({ ...personalOptions, capabilities, cycles })
+      .mockResolvedValue({ ...personalOptions, capabilities, cycles, currentCycleId: 'cycle-1' });
+
+    renderPage();
+    await waitFor(() => expect(reportsApi.summary).toHaveBeenCalledWith(expect.objectContaining({
+      viewScope: 'MANAGEMENT', cycleId: 'cycle-1',
+    })));
+    expect(reportsApi.summary).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the filtered month from the quarterly trend', async () => {
+    const user = userEvent.setup();
+    vi.mocked(reportsApi.options).mockResolvedValue({
+      ...personalOptions,
+      capabilities: { ...personalOptions.capabilities, canViewManagement: true, defaultScope: 'MANAGEMENT' },
+    });
+    render(
+      <MemoryRouter initialEntries={['/reports/bsc?viewScope=MANAGEMENT&year=2026&quarter=3&employeeId=employee-1']}>
+        <BscReportPage/>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Quý 3\/2026/)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Xem BSC tháng 7' }));
+    expect(screen.getByRole('tab', { name: 'Danh sách BSC' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(reportsApi.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      year: 2026, quarter: 3, month: 7, employeeId: 'employee-1',
+    })));
   });
 
   it('shows the desktop table and opens detail from its accessible link', async () => {

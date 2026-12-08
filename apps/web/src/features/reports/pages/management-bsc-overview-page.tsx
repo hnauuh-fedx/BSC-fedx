@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigationType, useSearchParams } from 'react-router-dom';
-import { ArrowRightIcon } from 'lucide-react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
+import { ArrowRightIcon, DownloadIcon } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../../../components/ui/card';
@@ -13,16 +13,22 @@ import {
   type ManagementOverviewFilterValues,
   OVERVIEW_ALL,
 } from '../components/management-overview-filters';
-import { reportsApi } from '../reports-api';
+import { reportQuery, reportsApi } from '../reports-api';
+import { downloadReportExcel } from '../report-download';
+import { reportScopeHeading, readReportPeriod, reportPeriodParams, writeReportPeriod, type ReportPeriod } from '../report-period';
+import { formatReportScore } from '../report-format';
 import type { ManagementDashboard, ReportOptions, ReportPage } from '../reports.types';
 
 const MANAGEMENT_PERMISSIONS = ['bsc.statistics.unit', 'bsc.statistics.organization'];
 const LIMIT = 20;
+const MonthlyTrend = React.lazy(() => import('../components/bsc-report-charts').then(module => ({
+  default: module.MonthlyReportTrend,
+})));
 
 type OverviewState = ManagementOverviewFilterValues & { page: number };
 
 const initialState = (params: URLSearchParams): OverviewState => ({
-  cycleId: params.get('cycleId') ?? '',
+  period: readReportPeriod(params),
   departmentId: params.get('departmentId') ?? OVERVIEW_ALL,
   workGroupId: params.get('workGroupId') ?? OVERVIEW_ALL,
   employeeId: params.get('employeeId') ?? OVERVIEW_ALL,
@@ -33,7 +39,7 @@ const initialState = (params: URLSearchParams): OverviewState => ({
   page: Math.max(1, Number(params.get('page')) || 1),
 });
 
-const Metric: React.FC<{ label: string; value: number; description?: string }> = ({ label, value, description }) => (
+const Metric: React.FC<{ label: string; value: number | string; description?: string }> = ({ label, value, description }) => (
   <Card size="sm">
     <CardHeader>
       <CardDescription title={description}>{label}</CardDescription>
@@ -42,20 +48,21 @@ const Metric: React.FC<{ label: string; value: number; description?: string }> =
   </Card>
 );
 
-const apiFilters = (state: OverviewState, search: string) => ({
+const apiFilters = (state: ManagementOverviewFilterValues) => ({
   viewScope: 'MANAGEMENT',
-  cycleId: state.cycleId || undefined,
+  ...reportPeriodParams(state.period),
   departmentId: state.departmentId === OVERVIEW_ALL ? undefined : state.departmentId,
   workGroupId: state.workGroupId === OVERVIEW_ALL ? undefined : state.workGroupId,
   employeeId: state.employeeId === OVERVIEW_ALL ? undefined : state.employeeId,
   planStatus: state.planStatus === OVERVIEW_ALL ? undefined : state.planStatus,
   evaluationStatus: state.evaluationStatus === OVERVIEW_ALL ? undefined : state.evaluationStatus,
   finalGrade: state.finalGrade === OVERVIEW_ALL ? undefined : state.finalGrade,
-  search: search.trim() || undefined,
+  search: state.search.trim() || undefined,
 });
 
 export const ManagementBscOverviewPage: React.FC = () => {
   const [urlState, setUrlState] = useSearchParams();
+  const navigate = useNavigate();
   const navigationType = useNavigationType();
   const requestId = useRef(0);
   const urlSyncReady = useRef(false);
@@ -63,7 +70,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
   const [state, setState] = useState<OverviewState>(() => initialState(urlState));
   const [debouncedSearch, setDebouncedSearch] = useState(state.search);
   const [options, setOptions] = useState<ReportOptions | null>(null);
-  const [groupEmployees, setGroupEmployees] = useState<ReportOptions['employees']>([]);
+  const [scopedEmployees, setScopedEmployees] = useState<ReportOptions['employees']>([]);
   const [defaultCycleId, setDefaultCycleId] = useState('');
   const [dashboard, setDashboard] = useState<ManagementDashboard | null>(null);
   const [page, setPage] = useState<ReportPage | null>(null);
@@ -71,6 +78,8 @@ export const ManagementBscOverviewPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -89,12 +98,11 @@ export const ManagementBscOverviewPage: React.FC = () => {
           ?? '';
         setDefaultCycleId(nextDefaultCycleId);
         setOptions(nextOptions);
-        setState(current => ({
-          ...current,
-          cycleId: nextOptions.cycles.some(item => item.id === current.cycleId)
-            ? current.cycleId
-            : nextDefaultCycleId,
-        }));
+        setState(current => {
+          const period = current.period;
+          return period.mode === 'cycle' && !nextOptions.cycles.some(item => item.id === period.cycleId)
+            ? { ...current, period: { mode: 'cycle', cycleId: nextDefaultCycleId } } : current;
+        });
         setInitialized(true);
       })
       .catch(cause => {
@@ -111,15 +119,19 @@ export const ManagementBscOverviewPage: React.FC = () => {
     return () => window.clearTimeout(timeout);
   }, [state.search]);
 
+  const { period, departmentId, employeeId, workGroupId, planStatus, evaluationStatus, finalGrade, page: pageNumber } = state;
+  const filters = useMemo(() => apiFilters({
+    period, departmentId, employeeId, workGroupId, planStatus, evaluationStatus, finalGrade, search: debouncedSearch,
+  }), [debouncedSearch, period, departmentId, employeeId, workGroupId, planStatus, evaluationStatus, finalGrade]);
+
   useEffect(() => {
     if (!initialized) return;
     const currentRequest = ++requestId.current;
-    const filters = apiFilters(state, debouncedSearch);
     setLoading(true);
     setError('');
     Promise.all([
       reportsApi.dashboard(filters),
-      reportsApi.list({ ...filters, page: state.page, limit: LIMIT, sortBy: 'created_at', sortOrder: 'desc' }),
+      reportsApi.list({ ...filters, page: pageNumber, limit: LIMIT, sortBy: 'created_at', sortOrder: 'desc' }),
     ])
       .then(([nextDashboard, nextPage]) => {
         if (currentRequest !== requestId.current) return;
@@ -135,7 +147,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
       .finally(() => {
         if (currentRequest === requestId.current) setLoading(false);
       });
-  }, [debouncedSearch, initialized, state.cycleId, state.departmentId, state.employeeId, state.planStatus, state.evaluationStatus, state.finalGrade, state.page]);
+  }, [initialized, filters, pageNumber, reload]);
 
   useEffect(() => {
     if (!initialized) return;
@@ -145,7 +157,10 @@ export const ManagementBscOverviewPage: React.FC = () => {
     }
     if (navigationType !== 'POP') return;
     const next = initialState(urlState);
-    if (!options?.cycles.some(item => item.id === next.cycleId)) next.cycleId = defaultCycleId;
+    const restoredPeriod = next.period;
+    if (restoredPeriod.mode === 'cycle' && !options?.cycles.some(item => item.id === restoredPeriod.cycleId)) {
+      next.period = { mode: 'cycle', cycleId: defaultCycleId };
+    }
     setState(current => {
       if (JSON.stringify(current) === JSON.stringify(next)) return current;
       skipNextUrlWrite.current = true;
@@ -160,7 +175,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
       return;
     }
     const next = new URLSearchParams();
-    if (state.cycleId) next.set('cycleId', state.cycleId);
+    writeReportPeriod(next, state.period);
     if (state.departmentId !== OVERVIEW_ALL) next.set('departmentId', state.departmentId);
     if (state.workGroupId !== OVERVIEW_ALL) next.set('workGroupId', state.workGroupId);
     if (state.employeeId !== OVERVIEW_ALL) next.set('employeeId', state.employeeId);
@@ -174,30 +189,25 @@ export const ManagementBscOverviewPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    setGroupEmployees([]);
-    if (!initialized || state.workGroupId === OVERVIEW_ALL) return () => { active = false; };
+    setScopedEmployees([]);
+    if (!initialized) return;
     reportsApi.options({
-      viewScope: 'MANAGEMENT', cycleId: state.cycleId || undefined, workGroupId: state.workGroupId,
-      departmentId: state.departmentId === OVERVIEW_ALL ? undefined : state.departmentId,
+      viewScope: 'MANAGEMENT', ...reportPeriodParams(period),
+      departmentId: departmentId === OVERVIEW_ALL ? undefined : departmentId,
+      workGroupId: workGroupId === OVERVIEW_ALL ? undefined : workGroupId,
     }).then(result => {
-      if (active) setGroupEmployees(result.employees);
+      if (active) setScopedEmployees(result.employees);
     }).catch(cause => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Không thể tải nhân viên theo nhóm.');
+      if (active) setError(cause instanceof Error ? cause.message : 'Không thể tải nhân viên theo bộ lọc.');
     });
     return () => { active = false; };
-  }, [initialized, state.cycleId, state.departmentId, state.workGroupId]);
+  }, [initialized, period, departmentId, workGroupId, reload]);
 
-  const employees = useMemo(() => {
-    if (state.workGroupId !== OVERVIEW_ALL) return groupEmployees;
-    if (!options || state.departmentId === OVERVIEW_ALL) return options?.employees ?? [];
-    return options.employees.filter(item => item.department_id === state.departmentId);
-  }, [options, state.departmentId, state.workGroupId, groupEmployees]);
-
-  const updateFilter = (key: keyof ManagementOverviewFilterValues, value: string) => {
+  const updateFilter = (key: Exclude<keyof ManagementOverviewFilterValues, 'period'>, value: string) => {
     setState(current => {
       const next = { ...current, [key]: value, page: 1 };
       if (key === 'departmentId') next.workGroupId = OVERVIEW_ALL;
-      if (key === 'workGroupId' || (key === 'cycleId' && current.workGroupId !== OVERVIEW_ALL)) {
+      if (key === 'workGroupId') {
         next.employeeId = OVERVIEW_ALL;
       }
       if (key === 'departmentId' && current.employeeId !== OVERVIEW_ALL) {
@@ -212,7 +222,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
 
   const resetFilters = () => setState(current => ({
     ...current,
-    cycleId: defaultCycleId,
+    period: { mode: 'cycle', cycleId: defaultCycleId },
     departmentId: OVERVIEW_ALL,
     workGroupId: OVERVIEW_ALL,
     employeeId: OVERVIEW_ALL,
@@ -232,7 +242,24 @@ export const ManagementBscOverviewPage: React.FC = () => {
     state.finalGrade,
   ].filter(value => value !== OVERVIEW_ALL).length
     + (state.search ? 1 : 0)
-    + (state.cycleId && state.cycleId !== defaultCycleId ? 1 : 0);
+    + (period.mode !== 'cycle' || period.cycleId && period.cycleId !== defaultCycleId ? 1 : 0);
+  const changePeriod = (next: ReportPeriod) => setState(current => ({ ...current, period: next, page: 1 }));
+  const openMonthList = (month: number) => {
+    if (period.mode === 'cycle') return;
+    navigate('/reports/bsc' + reportQuery({ ...filters, month, view: 'list' }));
+  };
+
+  const exportExcel = async () => {
+    setExporting(true);
+    setExportError('');
+    try {
+      await downloadReportExcel({ ...filters, sortBy: 'created_at', sortOrder: 'desc' });
+    } catch (cause) {
+      setExportError(cause instanceof Error ? cause.message : 'Không thể xuất Excel.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <PermissionGate anyOf={MANAGEMENT_PERMISSIONS} fallback={<main><ErrorState error="Bạn không có quyền xem tổng quan BSC theo đơn vị."/></main>}>
@@ -240,14 +267,22 @@ export const ManagementBscOverviewPage: React.FC = () => {
         <PageHeader
           title="Tổng quan BSC đơn vị"
           description="Dữ liệu nhân sự và BSC được backend giới hạn theo quyền và phạm vi của tài khoản."
-          action={<Button className="min-h-11 w-full md:min-h-0 md:w-auto" asChild><Link to="/management/bsc-reviews">Mở BSC chờ duyệt<ArrowRightIcon data-icon="inline-end"/></Link></Button>}
+          action={<div className="flex flex-wrap gap-2">
+            {options?.capabilities.canExportManagement && <Button variant="outline" disabled={exporting || loading || state.search.trim() !== debouncedSearch.trim()} onClick={() => void exportExcel()}>
+              <DownloadIcon data-icon="inline-start"/>{exporting ? 'Đang xuất…' : 'Xuất Excel'}
+            </Button>}
+            <Button className="min-h-11 w-full md:min-h-0 md:w-auto" asChild><Link to="/management/bsc-reviews">Mở BSC chờ duyệt<ArrowRightIcon data-icon="inline-end"/></Link></Button>
+          </div>}
         />
 
+        {exportError && <ErrorState error={exportError}/>}
         {options && (
           <ManagementOverviewFilters
             options={options}
             values={state}
-            employees={employees}
+            employees={scopedEmployees}
+            defaultCycleId={defaultCycleId}
+            onPeriodChange={changePeriod}
             activeFilterCount={activeFilterCount}
             onChange={updateFilter}
             onReset={resetFilters}
@@ -257,23 +292,26 @@ export const ManagementBscOverviewPage: React.FC = () => {
         {loading ? <LoadingState/> : error ? <ErrorState error={error} onRetry={() => setReload(value => value + 1)}/> : dashboard && page ? <>
           <Card>
             <CardHeader>
-              <CardTitle>Kỳ BSC đang xem</CardTitle>
+              <CardTitle>Thời gian báo cáo</CardTitle>
               <CardDescription>Phạm vi thống kê đang áp dụng cho toàn bộ trang tổng quan.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap items-center gap-3">
-              <Badge variant="secondary">{dashboard.currentCycle?.name ?? 'Chưa có kỳ BSC'}</Badge>
+              <Badge variant="secondary">{reportScopeHeading(period, options, filters)}</Badge>
               <Badge variant="outline">
-                {activeFilterCount > 0 ? `${activeFilterCount} bộ lọc đang áp dụng` : 'Toàn bộ dữ liệu trong kỳ'}
+                {activeFilterCount > 0 ? `${activeFilterCount} bộ lọc đang áp dụng` : 'Toàn bộ dữ liệu trong thời gian đã chọn'}
               </Badge>
             </CardContent>
           </Card>
 
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Chỉ số tổng quan">
-            <Metric
+            <Metric label="Nhân viên có BSC" value={dashboard.employeeCount ?? 0}/>
+            <Metric label="Tổng số BSC" value={dashboard.totalBsc}/>
+            <Metric label="Điểm trung bình đã duyệt" value={formatReportScore(dashboard.approvedAverageScore)}/>
+            {period.mode === 'cycle' && dashboard.notCreated !== null && <Metric
               label="Chưa tạo BSC"
               value={dashboard.notCreated}
-              description="Chỉ số này áp dụng bộ lọc kỳ, phòng ban và nhân viên; không áp dụng trạng thái hoặc xếp loại."
-            />
+              description="Số nhân viên chưa có BSC trong kỳ được chọn."
+            />}
             <Metric label="Chờ duyệt kế hoạch" value={dashboard.pendingPlanReviews}/>
             <Metric label="Kế hoạch bị trả lại" value={dashboard.planStatusCounts.RETURNED ?? 0}/>
             <Metric label="Kế hoạch đã duyệt" value={dashboard.planStatusCounts.APPROVED ?? 0}/>
@@ -281,6 +319,10 @@ export const ManagementBscOverviewPage: React.FC = () => {
             <Metric label="Đánh giá bị trả lại" value={dashboard.evaluationStatusCounts.RETURNED ?? 0}/>
             <Metric label="Đánh giá đã duyệt" value={dashboard.evaluationStatusCounts.APPROVED ?? 0}/>
           </section>
+
+          {period.mode !== 'cycle' && <Suspense fallback={<LoadingState/>}>
+            <MonthlyTrend points={dashboard.scoreTrend} onMonthSelect={openMonthList}/>
+          </Suspense>}
 
           {page.items.length === 0 ? <EmptyState message="Không có BSC phù hợp với bộ lọc hiện tại."/> : <>
             <div className="flex flex-col gap-3 md:hidden">{page.items.map(item => <Card key={item.id}>

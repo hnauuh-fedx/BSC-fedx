@@ -18,11 +18,13 @@ import { SearchInput } from '../../organization/management-ui';
 import type { ReportOptions } from '../reports.types';
 import { REPORT_EVALUATION_STATUSES, REPORT_PLAN_STATUSES, workflowStatusLabel } from '../report-status';
 import { EmployeeCombobox, FilterSelect, WorkGroupFilter } from './bsc-report-filters';
+import { ReportPeriodFields } from './report-period-fields';
+import type { ReportPeriod } from '../report-period';
 
 export const OVERVIEW_ALL = 'ALL';
 
 export type ManagementOverviewFilterValues = {
-  cycleId: string;
+  period: ReportPeriod;
   departmentId: string;
   workGroupId: string;
   employeeId: string;
@@ -36,10 +38,12 @@ export const ManagementOverviewFilters: React.FC<{
   options: ReportOptions;
   values: ManagementOverviewFilterValues;
   employees: ReportOptions['employees'];
+  defaultCycleId: string;
+  onPeriodChange: (value: ReportPeriod) => void;
   activeFilterCount: number;
-  onChange: (key: keyof ManagementOverviewFilterValues, value: string) => void;
+  onChange: (key: Exclude<keyof ManagementOverviewFilterValues, 'period'>, value: string) => void;
   onReset: () => void;
-}> = ({ options, values, employees, activeFilterCount, onChange, onReset }) => (
+}> = ({ options, values, employees, defaultCycleId, onPeriodChange, activeFilterCount, onChange, onReset }) => (
   <Collapsible
     defaultOpen={
       values.planStatus !== OVERVIEW_ALL
@@ -64,13 +68,8 @@ export const ManagementOverviewFilters: React.FC<{
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <FilterSelect
-            id="overview-cycle"
-            label="Kỳ BSC"
-            value={values.cycleId}
-            onChange={value => onChange('cycleId', value)}
-            options={options.cycles.map(item => ({ value: item.id, label: item.name }))}
-          />
+          <ReportPeriodFields id="overview-period" cycles={options.cycles} defaultCycleId={defaultCycleId}
+            value={values.period} onChange={onPeriodChange}/>
           <FilterSelect
             id="overview-department"
             label="Phòng ban"

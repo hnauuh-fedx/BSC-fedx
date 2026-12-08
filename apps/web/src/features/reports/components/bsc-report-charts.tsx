@@ -2,11 +2,13 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
   Line,
   LineChart,
   XAxis,
   YAxis,
 } from 'recharts';
+import { Button } from '@/components/ui/button';
 import {
   ChartConfig,
   ChartContainer,
@@ -35,6 +37,11 @@ const WORKFLOW_STATUSES = ['NOT_STARTED', 'DRAFT', 'SUBMITTED', 'RETURNED', 'APP
 
 const scoreConfig = {
   score: { label: 'Điểm trung bình', color: 'var(--chart-1)' },
+} satisfies ChartConfig;
+
+const monthlyConfig = {
+  ...scoreConfig,
+  approved: { label: 'BSC đã duyệt', color: 'var(--chart-2)' },
 } satisfies ChartConfig;
 
 const gradeConfig = {
@@ -94,6 +101,45 @@ const ScoreTrendChart: React.FC<{ summary: ReportSummary }> = ({ summary }) => {
     </Card>
   );
 };
+
+export function MonthlyReportTrend({ points, onMonthSelect }: {
+  points: ReportSummary['scoreTrend'];
+  onMonthSelect: (month: number) => void;
+}) {
+  const data = points.flatMap(point => point.month === null ? [] : [{
+    month: point.month,
+    label: `T${point.month}`,
+    score: point.approvedAverageScore === null ? null : reportScoreNumber(point.approvedAverageScore),
+    approved: point.approvedCount,
+  }]);
+  return <Card className="col-span-2">
+    <CardHeader>
+      <ChartCardTitle>Kết quả BSC theo tháng</ChartCardTitle>
+      <CardDescription>Điểm trung bình và số hồ sơ đã duyệt đánh giá. Chọn tháng để mở danh sách BSC.</CardDescription>
+    </CardHeader>
+    <CardContent className="flex flex-col gap-4">
+      <ChartContainer config={monthlyConfig} className="h-[280px] w-full" aria-label="Điểm trung bình và số BSC đã duyệt theo tháng">
+        <ComposedChart data={data} accessibilityLayer margin={{ left: 8, right: 12, top: 12 }}>
+          <CartesianGrid vertical={false}/>
+          <XAxis dataKey="label" tickLine={false} axisLine={false}/>
+          <YAxis yAxisId="score" tickLine={false} axisLine={false} width={40}/>
+          <YAxis yAxisId="approved" orientation="right" allowDecimals={false} tickLine={false} axisLine={false} width={36}/>
+          <ChartTooltip content={<ChartTooltipContent/>}/>
+          <ChartLegend content={<ChartLegendContent/>}/>
+          <Bar yAxisId="approved" dataKey="approved" fill="var(--color-approved)" radius={[4, 4, 0, 0]}/>
+          <Line yAxisId="score" dataKey="score" stroke="var(--color-score)" strokeWidth={2}
+            dot={{ fill: 'var(--color-score)', r: 4 }}/>
+        </ComposedChart>
+      </ChartContainer>
+      <div className="flex flex-wrap gap-2" aria-label="Mở danh sách theo tháng">
+        {data.map(point => <Button key={point.month} variant="outline" size="sm"
+          aria-label={`Xem BSC tháng ${point.month}`} onClick={() => onMonthSelect(point.month)}>
+          Tháng {point.month} · {point.approved} đã duyệt
+        </Button>)}
+      </div>
+    </CardContent>
+  </Card>;
+}
 
 const GradeDistributionChart: React.FC<{ summary: ReportSummary }> = ({ summary }) => {
   const data = Object.entries(summary.gradeDistribution).map(([grade, count]) => ({ grade, count }));
@@ -207,9 +253,13 @@ const DepartmentProgressChart: React.FC<{ summary: ReportSummary }> = ({ summary
   );
 };
 
-export const BscReportCharts: React.FC<{ summary: ReportSummary; isManagement: boolean }> = ({ summary, isManagement }) => (
+export const BscReportCharts: React.FC<{
+  summary: ReportSummary;
+  isManagement: boolean;
+  onMonthSelect?: (month: number) => void;
+}> = ({ summary, isManagement, onMonthSelect }) => (
   <div className="grid grid-cols-3 gap-6">
-    <ScoreTrendChart summary={summary}/>
+    {onMonthSelect ? <MonthlyReportTrend points={summary.scoreTrend} onMonthSelect={onMonthSelect}/> : <ScoreTrendChart summary={summary}/>}
     <GradeDistributionChart summary={summary}/>
     <div className={cn(!isManagement && 'col-span-3')}>
       <WorkflowChart summary={summary}/>

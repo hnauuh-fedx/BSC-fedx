@@ -1,10 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { BSC_REPORT_GRADES } from './reports.constants';
 
 export class BscReportFilterDto {
   @IsOptional() @IsIn(['PERSONAL', 'MANAGEMENT']) viewScope?: 'PERSONAL' | 'MANAGEMENT';
   @IsOptional() @IsUUID() cycleId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(2000) @Max(2200) year?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(4) quarter?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(12) month?: number;
   @IsOptional() @IsUUID() departmentId?: string;
   @IsOptional() @IsUUID() employeeId?: string;
   @IsOptional() @IsUUID() workGroupId?: string;

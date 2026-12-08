@@ -16,6 +16,7 @@ export type ReportOptions = {
     defaultScope: 'PERSONAL' | 'MANAGEMENT';
   };
   grades: Array<{ value: string; label: string; assignable: boolean }>;
+  currentCycleId?: string | null;
   cycles: Array<{ id: string; code: string; name: string; year: number; month: number | null; status: string }>;
   departments: Array<{ id: string; name: string }>;
   workGroups?: Array<{ id: string; name: string; department_id: string; archived_at: string | null }>;
@@ -23,16 +24,17 @@ export type ReportOptions = {
 };
 export type ReportSummary = {
   totalBsc: number; planStatusCounts: Record<string, number>; evaluationStatusCounts: Record<string, number>;
+  employeeCount?: number;
   pendingPlanReviews: number; pendingEvaluationReviews: number; pendingReopenRequests: number;
   gradeDistribution: Record<string, number>; approvedAverageScore: string | null;
   departmentProgress: Array<{ departmentId: string; departmentName: string; totalBsc: number; approvedBsc: number; completionPercentage: number }>;
-  scoreTrend: Array<{ cycleId: string; cycleName: string; year: number; month: number | null; approvedAverageScore: string | null; approvedCount: number }>;
+  scoreTrend: Array<{ cycleId: string | null; cycleName: string; year: number; month: number | null; approvedAverageScore: string | null; approvedCount: number }>;
 };
 export type EmployeeDashboard = { kind: 'EMPLOYEE'; currentCycle: ReportOptions['cycles'][number] | null; currentBsc: ReportRow | null; actions: Array<{ code: string; label: string; href: string }>; recentBsc: ReportRow[] };
 export type ManagementDashboard = ReportSummary & {
   kind: 'MANAGEMENT';
   currentCycle: ReportOptions['cycles'][number] | null;
-  notCreated: number;
+  notCreated: number | null;
   grades: ReportOptions['grades'];
 };
 export type DashboardData = EmployeeDashboard | ManagementDashboard;

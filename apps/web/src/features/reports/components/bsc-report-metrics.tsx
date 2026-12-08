@@ -2,6 +2,7 @@ import {
   ClipboardCheckIcon,
   FileSpreadsheetIcon,
   TargetIcon,
+  UsersIcon,
 } from 'lucide-react';
 import {
   Card,
@@ -35,8 +36,10 @@ export const BscReportMetrics: React.FC<{ summary: ReportSummary; isManagement: 
   const pendingCount = summary.pendingPlanReviews + summary.pendingEvaluationReviews;
 
   return (
-    <section className="grid grid-cols-4 gap-4" aria-label="Chỉ số tổng quan">
+    <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Chỉ số tổng quan">
       <MetricCard label="Tổng số BSC" value={summary.totalBsc} description="Hồ sơ phù hợp với bộ lọc hiện tại." icon={FileSpreadsheetIcon}/>
+      {isManagement && <MetricCard label="Nhân viên có BSC" value={summary.employeeCount ?? 0}
+        description="Mỗi nhân viên được tính một lần." icon={UsersIcon}/>}
       <MetricCard label="Đã duyệt đánh giá" value={approvedCount} description="Có điểm và xếp loại chính thức." icon={ClipboardCheckIcon}/>
       <MetricCard label="Điểm trung bình" value={formatReportScore(summary.approvedAverageScore)} description="Chỉ tính BSC có đánh giá đã duyệt." icon={TargetIcon}/>
       <MetricCard

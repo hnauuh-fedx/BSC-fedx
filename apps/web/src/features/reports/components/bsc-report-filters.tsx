@@ -61,13 +61,14 @@ export const EmployeeCombobox: React.FC<{
     { id: ALL, label: 'Tất cả nhân viên' },
     ...options.map(item => ({ id: item.id, label: `${item.full_name} · ${item.employee_code}` })),
   ], [options]);
-  const selected = items.find(item => item.id === value) ?? items[0];
+  const selected = items.find(item => item.id === value) ?? { id: value, label: 'Nhân viên đã chọn' };
+  const selectableItems = items.some(item => item.id === selected.id) ? items : [selected, ...items];
 
   return (
     <Field>
       <FieldLabel htmlFor="report-employee">Nhân viên</FieldLabel>
       <Combobox
-        items={items}
+        items={selectableItems}
         value={selected}
         onValueChange={item => onChange(item?.id ?? ALL)}
         itemToStringValue={item => item.label}
