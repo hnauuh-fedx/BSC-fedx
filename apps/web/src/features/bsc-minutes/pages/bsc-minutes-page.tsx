@@ -47,6 +47,7 @@ type MeetingForm = {
 };
 
 type MinutesRow = Pick<ReportRow, 'id' | 'employeeName' | 'officialScore' | 'officialGrade'> & {
+  workGroupName?: string | null;
   departmentId?: string;
   departmentName?: string;
   unitScore: string;
@@ -136,6 +137,7 @@ export const BscMinutesPage: React.FC = () => {
     });
     setRows(minutes.snapshot.rows.map((row) => ({
       id: row.id, employeeName: row.employeeName, departmentId: row.departmentId, departmentName: row.departmentName,
+      workGroupName: minutes.workGroupNames?.[row.id],
       officialScore: row.selfScore, officialGrade: row.selfGrade,
       unitScore: row.unitScore, unitGrade: row.unitGrade, explanation: row.explanation,
     })));
@@ -316,7 +318,7 @@ export const BscMinutesPage: React.FC = () => {
       const minutes = activeMinutes
         ? await bscMinutesApi.update(activeMinutes.id, saveInput())
         : await bscMinutesApi.create(saveInput());
-      setActiveMinutes(minutes);
+      setActiveMinutes({ ...minutes, workGroupNames: Object.fromEntries(rows.map(row => [row.id, row.workGroupName ?? null])) });
       setDirty(false);
       return minutes;
     } finally {
@@ -387,6 +389,7 @@ export const BscMinutesPage: React.FC = () => {
       }
       setRows((current) => [...current, ...newRows.map((row) => ({
         id: row.id, employeeName: row.employeeName, departmentId: row.departmentId, departmentName: row.departmentName,
+        workGroupName: additions.workGroupNames?.[row.id],
         officialScore: row.selfScore, officialGrade: row.selfGrade,
         unitScore: row.unitScore, unitGrade: row.unitGrade, explanation: row.explanation,
       }))]);
@@ -409,7 +412,7 @@ export const BscMinutesPage: React.FC = () => {
       validateNumber();
       const persisted = dirty || !activeMinutes ? await persistMinutes() : activeMinutes;
       const recorded = await bscMinutesApi.recordOutput(persisted.id, 'PRINT');
-      setActiveMinutes(recorded);
+      setActiveMinutes(current => ({ ...recorded, workGroupNames: current?.workGroupNames }));
       window.print();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thể chuẩn bị biên bản để in.');
@@ -429,7 +432,7 @@ export const BscMinutesPage: React.FC = () => {
       const persisted = dirty || !activeMinutes ? await persistMinutes() : activeMinutes;
       await exportMinutesToPdf(printDocumentProps, filename);
       const recorded = await bscMinutesApi.recordOutput(persisted.id, 'PDF');
-      setActiveMinutes(recorded);
+      setActiveMinutes(current => ({ ...recorded, workGroupNames: current?.workGroupNames }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không thể lưu biên bản thành PDF.');
     } finally {
@@ -495,11 +498,12 @@ export const BscMinutesPage: React.FC = () => {
           <CardContent>
             {loadingRows ? <LoadingState message="Đang tải kết quả BSC…" /> : rows.length === 0 && collectiveRows.length === 0 ? <EmptyState message="Chưa có BSC đã duyệt đánh giá trong kỳ này." /> : <div className="overflow-x-auto rounded-lg border">
               <Table className="min-w-275 border-collapse [&_td]:border-r [&_th]:border-r [&_tr>*:last-child]:border-r-0">
-                <TableHeader><TableRow><TableHead>Họ và tên</TableHead><TableHead>Điểm tự đánh giá</TableHead><TableHead>Xếp loại tự đánh giá</TableHead><TableHead>Điểm đơn vị đánh giá</TableHead><TableHead>Xếp loại đơn vị đánh giá</TableHead><TableHead className="min-w-64">Thuyết minh</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Họ và tên</TableHead><TableHead className="print:hidden">Nhóm công việc</TableHead><TableHead>Điểm tự đánh giá</TableHead><TableHead>Xếp loại tự đánh giá</TableHead><TableHead>Điểm đơn vị đánh giá</TableHead><TableHead>Xếp loại đơn vị đánh giá</TableHead><TableHead className="min-w-64">Thuyết minh</TableHead></TableRow></TableHeader>
                 {departmentGroups.map((group) => <TableBody key={group.key}>
-                  <TableRow><TableHead colSpan={6} scope="rowgroup">{group.departmentName}</TableHead></TableRow>
+                  <TableRow><TableHead colSpan={7} scope="rowgroup">{group.departmentName}</TableHead></TableRow>
                   {group.rows.map((row) => <TableRow key={row.id}>
                   <TableCell>{row.employeeName}</TableCell>
+                  <TableCell className="print:hidden">{row.workGroupName ?? 'Chưa phân loại'}</TableCell>
                   <TableCell>{row.officialScore ?? '—'}</TableCell>
                   <TableCell>{row.officialGrade ?? '—'}</TableCell>
                   <TableCell><Input type="number" step="0.01" min="0" aria-label={`Điểm đơn vị đánh giá ${row.employeeName}`} value={row.unitScore} onChange={(event) => updateRow(row.id, { unitScore: event.target.value })} /></TableCell>
@@ -508,12 +512,13 @@ export const BscMinutesPage: React.FC = () => {
                 </TableRow>)}</TableBody>)}
                 <TableFooter>{collectiveRows.length > 0 ? collectiveRows.map((row) => <TableRow key={row.id}>
                   <TableHead scope="row">{`Tập thể · ${row.departmentName}`}</TableHead>
+                  <TableCell className="print:hidden">—</TableCell>
                   <TableCell>{row.selfScore || '—'}</TableCell>
                   <TableCell>{row.selfGrade || '—'}</TableCell>
                   <TableCell>{row.unitScore || '—'}</TableCell>
                   <TableCell>{row.unitGrade || '—'}</TableCell>
                   <TableCell>{row.explanation || '—'}</TableCell>
-                </TableRow>) : <TableRow><TableHead scope="row">Tập thể</TableHead><TableCell colSpan={5}>{canViewDepartmentBsc ? 'Chưa có BSC phòng ban đã duyệt đánh giá.' : 'Bạn không có quyền xem dữ liệu BSC phòng ban.'}</TableCell></TableRow>}</TableFooter>
+                </TableRow>) : <TableRow><TableHead scope="row">Tập thể</TableHead><TableCell colSpan={6}>{canViewDepartmentBsc ? 'Chưa có BSC phòng ban đã duyệt đánh giá.' : 'Bạn không có quyền xem dữ liệu BSC phòng ban.'}</TableCell></TableRow>}</TableFooter>
               </Table>
             </div>}
           </CardContent>

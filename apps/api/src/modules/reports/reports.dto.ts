@@ -7,6 +7,7 @@ export class BscReportFilterDto {
   @IsOptional() @IsUUID() cycleId?: string;
   @IsOptional() @IsUUID() departmentId?: string;
   @IsOptional() @IsUUID() employeeId?: string;
+  @IsOptional() @IsUUID() workGroupId?: string;
   @IsOptional() @IsIn(['DRAFT', 'SUBMITTED', 'RETURNED', 'APPROVED', 'REOPENED']) planStatus?: string;
   @IsOptional() @IsIn(['NOT_STARTED', 'DRAFT', 'SUBMITTED', 'RETURNED', 'APPROVED', 'REOPENED']) evaluationStatus?: string;
   @IsOptional() @IsIn(BSC_REPORT_GRADES) finalGrade?: string;

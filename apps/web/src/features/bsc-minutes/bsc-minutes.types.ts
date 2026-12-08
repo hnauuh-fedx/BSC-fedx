@@ -5,6 +5,10 @@ export type BscMinutesSnapshot = {
   collectiveRows: MinutesPrintCollectiveRow[];
 };
 
+export type BscMinutesAdditions = BscMinutesSnapshot & {
+  workGroupNames?: Record<string, string | null>;
+};
+
 export type SaveBscMinutesInput = {
   cycleId: string;
   number: string;
@@ -41,6 +45,7 @@ export type BscMinutes = {
   next_month_assignment: string;
   conclusion: string;
   snapshot: BscMinutesSnapshot;
+  workGroupNames?: Record<string, string | null>;
   version: number;
   print_count: number;
   pdf_export_count: number;

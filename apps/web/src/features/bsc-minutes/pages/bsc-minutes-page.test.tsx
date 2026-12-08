@@ -73,6 +73,7 @@ describe('BscMinutesPage', () => {
     });
     vi.mocked(reportsApi.list).mockResolvedValue({
       items: [{
+        workGroupName: 'Điều phối kỹ thuật',
         id: 'bsc-1', bscCode: 'BSC-1', employeeId: 'employee-1', employeeCode: 'NV01', employeeName: 'Nguyễn Văn A',
         departmentId: 'department-1', departmentName: 'Marketing', positionName: 'Nhân viên', directManagerName: 'Trưởng phòng',
         cycleId: 'cycle-1', cycleCode: 'T7', cycleName: 'Tháng 7/2026', planStatus: 'APPROVED', evaluationStatus: 'APPROVED',
@@ -227,6 +228,9 @@ describe('BscMinutesPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Kết luận' }), 'Nội dung Biên bản đã được thông qua.');
 
     const printedMinutes = screen.getByRole('article', { name: 'Bản in biên bản đánh giá BSC' });
+    expect(screen.getByRole('cell', { name: 'Điều phối kỹ thuật' })).toBeVisible();
+    expect(printedMinutes).not.toHaveTextContent('Điều phối kỹ thuật');
+    expect(printedMinutes).not.toHaveTextContent('Nhóm công việc');
     expect(printedMinutes).toHaveTextContent('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM');
     expect(printedMinutes).toHaveTextContent('CÔNG TY TNHH MTV CÔNG NGHỆ FEDX');
     expect(printedMinutes.querySelectorAll('.minutes-print-heading-line')).toHaveLength(3);
@@ -240,6 +244,7 @@ describe('BscMinutesPage', () => {
     await waitFor(() => expect(bscMinutesApi.create).toHaveBeenCalledWith(expect.objectContaining({
       number: '63', secretaryName: 'Nguyễn Thị C', snapshot: expect.objectContaining({ rows: expect.any(Array) }),
     })));
+    expect(vi.mocked(bscMinutesApi.create).mock.calls[0][0].snapshot.rows[0]).not.toHaveProperty('workGroupName');
     expect(bscMinutesApi.recordOutput).toHaveBeenCalledWith('minutes-1', 'PRINT');
     expect(print).toHaveBeenCalledTimes(1);
   });
@@ -311,6 +316,7 @@ describe('BscMinutesPage', () => {
       expect.objectContaining({ number: '63', rows: expect.arrayContaining([expect.objectContaining({ employeeName: 'Nguyễn Văn A' })]) }),
       'bien-ban-T7-63.pdf',
     ));
+    expect(vi.mocked(exportMinutesToPdf).mock.calls[0][0].rows[0]).not.toHaveProperty('workGroupName');
     expect(bscMinutesApi.create).toHaveBeenCalled();
     await waitFor(() => expect(bscMinutesApi.recordOutput).toHaveBeenCalledWith('minutes-1', 'PDF'));
   });

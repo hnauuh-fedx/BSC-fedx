@@ -6,6 +6,8 @@ import { Input } from '../../../components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../../components/ui/select';
 import { Spinner } from '../../../components/ui/spinner';
 import { Textarea } from '../../../components/ui/textarea';
+import { useAuth } from '../../auth/hooks/use-auth';
+import { workGroupsApi, type WorkGroup } from '../work-groups-api';
 import { rolesApi } from '../../roles/services/roles.service';
 import type { RoleDetail, RoleSummary } from '../../roles/types/roles.types';
 import { Department, organizationApi, Position, User } from '../organization-api';
@@ -14,7 +16,7 @@ import { ErrorState, FormField, LoadingState, PageHeader } from '../management-u
 type RoleScopeType = 'GLOBAL' | 'DEPARTMENT' | 'SELF';
 
 const EMPTY_FORM = {
-  username: '', fullName: '', email: '', password: '', departmentId: '', positionId: '', directManagerId: '', transferReason: '', roleId: '', roleScopeType: 'SELF' as RoleScopeType,
+  username: '', fullName: '', email: '', password: '', departmentId: '', positionId: '', directManagerId: '', workGroupId: '', transferReason: '', roleId: '', roleScopeType: 'SELF' as RoleScopeType,
 };
 
 type OrganizationSnapshot = Pick<typeof EMPTY_FORM, 'departmentId' | 'positionId' | 'directManagerId'>;
@@ -42,6 +44,10 @@ function SelectField({ label, value, placeholder, disabled, helper, onChange, ch
 
 export const UserFormPage: React.FC = () => {
   const { id } = useParams(), navigate = useNavigate(), edit = Boolean(id);
+  const { user: actor } = useAuth();
+  const canAssignWorkGroup = actor?.permissions.includes('work_group.assign') ?? false;
+  const [workGroups, setWorkGroups] = useState<WorkGroup[]>([]);
+  const [workGroupChanged, setWorkGroupChanged] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [departments, setDepartments] = useState<Department[]>([]), [positions, setPositions] = useState<Position[]>([]), [managers, setManagers] = useState<User[]>([]), [roles, setRoles] = useState<RoleSummary[]>([]);
   const [roleDetail, setRoleDetail] = useState<RoleDetail | null>(null);
@@ -67,7 +73,7 @@ export const UserFormPage: React.FC = () => {
         const user = userResult.value;
         const organization = { departmentId: user.department_id, positionId: user.position_id, directManagerId: user.direct_manager_id ?? '' };
         setOriginalOrganization(organization);
-        setForm(current => ({ ...current, username: user.username, fullName: user.full_name, email: user.email, ...organization }));
+        setForm(current => ({ ...current, username: user.username, fullName: user.full_name, email: user.email, workGroupId: user.work_group_id ?? '', ...organization }));
       }
       const rejected = [departmentResult, positionResult, managerResult, roleResult, userResult].find(result => result.status === 'rejected');
       if (rejected?.status === 'rejected') setError(rejected.reason instanceof Error ? rejected.reason.message : 'Không thể tải đầy đủ dữ liệu biểu mẫu.');
@@ -86,6 +92,18 @@ export const UserFormPage: React.FC = () => {
       .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : 'Không thể tải danh sách quyền của vai trò.'); });
     return () => { active = false; };
   }, [edit, form.roleId]);
+
+  useEffect(() => {
+    let active = true;
+    setWorkGroups([]);
+    if (!canAssignWorkGroup || !form.departmentId) return () => { active = false; };
+    workGroupsApi.list(form.departmentId).then(groups => {
+      if (active) setWorkGroups(groups);
+    }).catch(cause => {
+      if (active) setError(cause instanceof Error ? cause.message : 'Không thể tải nhóm công việc.');
+    });
+    return () => { active = false; };
+  }, [canAssignWorkGroup, form.departmentId]);
 
   const selectedRole = roles.find(role => role.id === form.roleId);
   const organizationChanged = Boolean(edit && originalOrganization && (
@@ -106,7 +124,9 @@ export const UserFormPage: React.FC = () => {
     setSubmitting(true);
     setError('');
     try {
-      const common = { username: form.username, fullName: form.fullName, email: form.email, departmentId: form.departmentId, positionId: form.positionId, directManagerId: form.directManagerId || null };
+      const common = { username: form.username, fullName: form.fullName, email: form.email, departmentId: form.departmentId, positionId: form.positionId, directManagerId: form.directManagerId || null,
+        ...(canAssignWorkGroup && workGroupChanged ? { workGroupId: form.workGroupId || null } : {}),
+      };
       if (edit) await organizationApi.updateUser(id!, { ...common, ...(organizationChanged ? { transferReason: form.transferReason.trim() } : {}) });
       else await organizationApi.createUser({ ...common, password: form.password, roleId: form.roleId, roleScopeType: form.roleScopeType });
       navigate('/management/users');
@@ -133,7 +153,15 @@ export const UserFormPage: React.FC = () => {
       <Card>
         <CardHeader><CardTitle><h2>Cơ cấu tổ chức</h2></CardTitle><CardDescription>Đơn vị, chức danh và tuyến quản lý trực tiếp của người dùng.</CardDescription></CardHeader>
         <CardContent className="grid gap-4 md:grid-cols-2">
-          <FormField label="Đơn vị"><select className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50" value={form.departmentId} onChange={event => setForm({ ...form, departmentId: event.target.value })} disabled={submitting}><option value="">Chọn đơn vị</option>{departments.filter(item => item.status === 'ACTIVE').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></FormField>
+          <FormField label="Đơn vị"><select className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50" value={form.departmentId} onChange={event => { setWorkGroupChanged(false); setForm({ ...form, departmentId: event.target.value, workGroupId: '' }); }} disabled={submitting}><option value="">Chọn đơn vị</option>{departments.filter(item => item.status === 'ACTIVE').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></FormField>
+          {canAssignWorkGroup && <SelectField label="Nhóm công việc" value={form.workGroupId || 'NONE'}
+            placeholder="Chọn nhóm công việc" onChange={value => {
+              setWorkGroupChanged(true);
+              setForm({ ...form, workGroupId: value === 'NONE' ? '' : value });
+            }} disabled={submitting || !form.departmentId}>
+            <SelectItem value="NONE">Chưa phân loại</SelectItem>
+            {workGroups.map(group => <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>)}
+          </SelectField>}
           <SelectField label="Chức danh" value={form.positionId} placeholder="Chọn chức danh" onChange={value => setForm({ ...form, positionId: value })} disabled={submitting} helper={positions.length ? `${positions.length} chức danh đang hoạt động.` : 'Chưa có chức danh đang hoạt động. Hãy tạo hoặc kích hoạt chức danh trước.'}>
             {positions.map(item => <SelectItem key={item.id} value={item.id} title={`${item.code} · Thứ bậc ${item.level}`}>{item.name}</SelectItem>)}
           </SelectField>

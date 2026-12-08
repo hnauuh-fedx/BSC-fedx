@@ -52,6 +52,7 @@ export const UserDetailPage: React.FC = () => {
         <DetailItem icon={<Mail className="size-5" />} label="Email">{user.email}</DetailItem>
         <DetailItem icon={<Building2 className="size-5" />} label="Đơn vị">{user.departments?.name ?? 'Chưa phân công'}</DetailItem>
         <DetailItem icon={<BriefcaseBusiness className="size-5" />} label="Chức danh">{user.positions?.name ?? 'Chưa phân công'}</DetailItem>
+        <DetailItem icon={<BriefcaseBusiness className="size-5" />} label="Nhóm công việc">{user.work_group?.name ?? 'Chưa phân loại'}</DetailItem>
         <DetailItem icon={<UserRoundCog className="size-5" />} label="Quản lý trực tiếp">{user.users?.full_name ?? 'Không có'}</DetailItem>
       </CardContent>
     </Card>

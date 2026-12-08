@@ -12,7 +12,7 @@ export type BscWorkbookItem = {
 };
 
 export type BscDetailWorkbookInput = {
-  sheetName: string; subjectLabel: string; subjectName: string; departmentName: string; positionName?: string | null;
+  sheetName: string; subjectLabel: string; subjectName: string; departmentName: string; positionName?: string | null; workGroupName?: string;
   cycleName: string; cycleYear: number; evaluatorName: string; implementerName: string; totalScore: number | null;
   adjustmentScore?: number | null; finalGrade: string | null; items: BscWorkbookItem[];
 };
@@ -32,7 +32,7 @@ export async function buildBscDetailWorkbook(input: BscDetailWorkbookInput) {
   sheet.mergeCells('A1:L1'); sheet.getCell('A1').value = 'BẢNG GIAO MỤC TIÊU VÀ ĐÁNH GIÁ KẾT QUẢ HOẠT ĐỘNG';
   sheet.mergeCells('A2:L2'); sheet.getCell('A2').value = 'THEO HỆ THỐNG THẺ ĐIỂM CÂN BẰNG (BSC) VÀ KPI';
   const departmentSegment = input.subjectLabel === 'PHÒNG BAN' ? '' : ` - ĐƠN VỊ: ${input.departmentName}`;
-  sheet.mergeCells('A3:L3'); sheet.getCell('A3').value = `${input.subjectLabel}: ${input.subjectName}${input.positionName ? ` - CHỨC DANH: ${input.positionName}` : ''}${departmentSegment} - KỲ: ${input.cycleName}`;
+  sheet.mergeCells('A3:L3'); sheet.getCell('A3').value = `${input.subjectLabel}: ${input.subjectName}${input.positionName ? ` - CHỨC DANH: ${input.positionName}` : ''}${departmentSegment}${input.workGroupName ? ' - NHÓM CÔNG VIỆC: ' + input.workGroupName : ''} - KỲ: ${input.cycleName}`;
   for (let row = 1; row <= 3; row += 1) {
     const cell = sheet.getCell(row, 1); cell.font = { name: 'Arial', bold: true, size: row === 1 ? 13 : 11 };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };

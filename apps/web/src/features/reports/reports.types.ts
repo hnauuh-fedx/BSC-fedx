@@ -1,5 +1,6 @@
 export type ReportRow = {
   id: string; bscCode: string; employeeId: string; employeeCode: string; employeeName: string;
+  workGroupName?: string;
   departmentId: string; departmentName: string; positionName: string; directManagerName: string;
   cycleId: string; cycleCode: string; cycleName: string; planStatus: string; evaluationStatus: string;
   totalWeight: string; kpiCount: number; officialScore: string | null; officialGrade: string | null;
@@ -17,6 +18,7 @@ export type ReportOptions = {
   grades: Array<{ value: string; label: string; assignable: boolean }>;
   cycles: Array<{ id: string; code: string; name: string; year: number; month: number | null; status: string }>;
   departments: Array<{ id: string; name: string }>;
+  workGroups?: Array<{ id: string; name: string; department_id: string; archived_at: string | null }>;
   employees: Array<{ id: string; employee_code: string; full_name: string; department_id: string }>;
 };
 export type ReportSummary = {

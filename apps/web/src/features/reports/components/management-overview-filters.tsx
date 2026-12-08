@@ -17,13 +17,14 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { SearchInput } from '../../organization/management-ui';
 import type { ReportOptions } from '../reports.types';
 import { REPORT_EVALUATION_STATUSES, REPORT_PLAN_STATUSES, workflowStatusLabel } from '../report-status';
-import { EmployeeCombobox, FilterSelect } from './bsc-report-filters';
+import { EmployeeCombobox, FilterSelect, WorkGroupFilter } from './bsc-report-filters';
 
 export const OVERVIEW_ALL = 'ALL';
 
 export type ManagementOverviewFilterValues = {
   cycleId: string;
   departmentId: string;
+  workGroupId: string;
   employeeId: string;
   search: string;
   planStatus: string;
@@ -80,6 +81,8 @@ export const ManagementOverviewFilters: React.FC<{
               ...options.departments.map(item => ({ value: item.id, label: item.name })),
             ]}
           />
+          <WorkGroupFilter id="overview-work-group" value={values.workGroupId} departmentId={values.departmentId}
+            options={options} onChange={value => onChange('workGroupId', value)}/>
           <EmployeeCombobox
             value={values.employeeId}
             options={employees}

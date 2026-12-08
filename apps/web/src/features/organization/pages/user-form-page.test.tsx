@@ -7,6 +7,8 @@ import { rolesApi } from '../../roles/services/roles.service';
 import { organizationApi } from '../organization-api';
 import { UserFormPage } from './user-form-page';
 
+vi.mock('../../auth/hooks/use-auth', () => ({ useAuth: () => ({ user: null }) }));
+
 vi.mock('../organization-api', () => ({
   organizationApi: {
     departmentTree: vi.fn(),

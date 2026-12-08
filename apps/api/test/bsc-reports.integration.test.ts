@@ -44,6 +44,7 @@ async function cleanup() {
   for (const id of created.permissions) {
     if (await prisma.role_permissions.count({ where: { permission_id: id } }) === 0) await prisma.permissions.delete({ where: { id } });
   }
+  await prisma.work_groups.deleteMany({ where: { department: { code: { startsWith: marker } } } });
   await prisma.departments.deleteMany({ where: { code: { startsWith: marker } } });
   await prisma.positions.deleteMany({ where: { code: { startsWith: marker } } });
 }
@@ -357,6 +358,44 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
         assert.ok(queryCalls > 0, 'dashboard query instrumentation did not observe Prisma calls');
         assert.ok(queryCalls <= 20, `dashboard executed ${queryCalls} Prisma calls`);
       } finally { for (const restore of restores) restore(); }
+    });
+
+    await t.test('work groups are scoped, filter reports and retain the historical label after archiving', async () => {
+      const directorRole = await prisma.roles.findUniqueOrThrow({ where: { code: 'DIRECTOR' } });
+      const canonicalManager = await prisma.roles.findUniqueOrThrow({ where: { code: 'MANAGER' } });
+      const canonicalAdmin = await prisma.roles.findUniqueOrThrow({ where: { code: 'ADMIN' } });
+      const director = await makeUser('WG_DIR', directorRole.id, department.id, 'GLOBAL');
+      const localManager = await makeUser('WG_MGR', canonicalManager.id, department.id, 'DEPARTMENT');
+      const remoteManager = await makeUser('WG_EXT', canonicalManager.id, outsideDepartment.id, 'DEPARTMENT');
+      const assigner = await makeUser('WG_ADM', canonicalAdmin.id, department.id, 'GLOBAL');
+      const directorAuth = auth(await login(director.username));
+      const managerAuth = auth(await login(localManager.username));
+      const remoteAuth = auth(await login(remoteManager.username));
+      const assignerAuth = auth(await login(assigner.username));
+      const group = (await request(server).post('/work-groups').set(managerAuth)
+        .send({ departmentId: department.id, name: 'Sale' }).expect(201)).body;
+      for (const header of [directorAuth, assignerAuth, managerAuth]) {
+        const result = await request(server).get('/work-groups').query({ departmentId: department.id }).set(header).expect(200);
+        assert.deepEqual(result.body, [{ id: group.id, name: 'Sale' }]);
+      }
+      await request(server).patch('/work-groups/' + group.id).set(remoteAuth).send({ name: 'Marketing' }).expect(404);
+      await request(server).patch('/users/' + outsideEmployee.id).set(assignerAuth).send({ workGroupId: group.id }).expect(400);
+      await request(server).patch('/users/' + employeeWithoutBsc.id).set(assignerAuth).send({ workGroupId: group.id }).expect(200);
+
+      await prisma.employee_bsc.update({ where: { id: approved.id }, data: {
+        work_group_snapshot_id: group.id, work_group_snapshot_name: 'Sale', work_group_captured_at: new Date(),
+      } });
+      const filters = { viewScope: 'MANAGEMENT', cycleId: cycle.id, workGroupId: group.id };
+      const dashboard = await request(server).get('/bsc-reports/dashboard').query(filters).set(managerAuth).expect(200);
+      assert.equal(dashboard.body.notCreated, 1);
+      const options = await request(server).get('/bsc-reports/options').query(filters).set(managerAuth).expect(200);
+      assert.deepEqual(new Set(options.body.employees.map((item: { id: string }) => item.id)), new Set([employee.id, employeeWithoutBsc.id]));
+      await request(server).post('/work-groups/' + group.id + '/archive').set(directorAuth).expect(409);
+      await request(server).patch('/users/' + employeeWithoutBsc.id).set(assignerAuth).send({ workGroupId: null }).expect(200);
+      await request(server).patch('/work-groups/' + group.id).set(directorAuth).send({ name: 'Kinh doanh' }).expect(200);
+      await request(server).post('/work-groups/' + group.id + '/archive').set(directorAuth).expect(200);
+      const report = await request(server).get('/bsc-reports').query(filters).set(managerAuth).expect(200);
+      assert.deepEqual(report.body.items.map((item: { employeeId: string; workGroupName: string }) => [item.employeeId, item.workGroupName]), [[employee.id, 'Sale']]);
     });
 
     await t.test('ADMIN has no implicit report access', async () => {

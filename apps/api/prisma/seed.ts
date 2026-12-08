@@ -8,7 +8,7 @@ export const CANONICAL_ADMIN_PERMISSIONS = [
   'user.view', 'user.create', 'user.update', 'user.lock', 'user.password.reset',
   'department.view', 'department.manage', 'position.view', 'position.manage',
   'role.view', 'role.manage', 'permission.view', 'permission.assign',
-  'bsc.period.view', 'bsc.period.manage', 'bsc.template.view', 'bsc.template.manage', 'audit.view',
+  'bsc.period.view', 'bsc.period.manage', 'bsc.template.view', 'bsc.template.manage', 'audit.view', 'work_group.assign',
 ] as const;
 
 export const CANONICAL_BSC_DRAFT_PERMISSIONS = [
@@ -83,6 +83,19 @@ export async function seedPermissions(client: Prisma.TransactionClient): Promise
   for (const code of [...CANONICAL_BSC_DRAFT_PERMISSIONS, ...CANONICAL_BSC_WORKFLOW_PERMISSIONS, ...CANONICAL_BSC_REPORT_PERMISSIONS, ...CANONICAL_DEPARTMENT_BSC_PERMISSIONS]) {
     const permission = await client.permissions.upsert({ where: { code }, create: { code, name: code, module: 'bsc' }, update: {} });
     bscPermissions.set(code, permission.id);
+  }
+  const workGroupManage = await client.permissions.upsert({
+    where: { code: 'work_group.manage' },
+    create: { code: 'work_group.manage', name: 'Quản lý danh mục nhóm công việc', module: 'work_group' },
+    update: {},
+  });
+  for (const code of ['MANAGER', 'DIRECTOR']) {
+    const roleId = roles.get(code)!.id;
+    const permissionId = workGroupManage.id;
+    await client.role_permissions.upsert({
+      where: { role_id_permission_id: { role_id: roleId, permission_id: permissionId } },
+      create: { role_id: roleId, permission_id: permissionId }, update: {},
+    });
   }
   for (const permission of canonical) {
     await client.role_permissions.upsert({ where: { role_id_permission_id: { role_id: admin.id, permission_id: permission.id } }, create: { role_id: admin.id, permission_id: permission.id }, update: {} });

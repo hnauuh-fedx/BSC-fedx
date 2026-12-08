@@ -26,6 +26,7 @@ import {
 import { AdministrationHome } from '../../features/organization/pages/administration-home';
 import { DepartmentEditPage } from '../../features/organization/pages/department-edit-page';
 import { DepartmentsPage } from '../../features/organization/pages/departments-page';
+import { WorkGroupsPage } from '../../features/organization/pages/work-groups-page';
 import { OrganizationManagementPage } from '../../features/organization/pages/organization-management-page';
 import { PositionEditPage } from '../../features/organization/pages/position-edit-page';
 import { PositionsPage } from '../../features/organization/pages/positions-page';
@@ -99,6 +100,7 @@ export const AppRouter: React.FC = () => (
 
       <Route path="/management" element={<WorkspacePage><AdministrationRoute /></WorkspacePage>} />
       <Route path="/management/organization" element={<WorkspacePage><OrganizationManagementPage /></WorkspacePage>} />
+      <Route path="/management/work-groups" element={<WorkspacePage><WorkGroupsPage /></WorkspacePage>} />
       <Route path="/management/departments" element={<WorkspacePage><DepartmentsPage /></WorkspacePage>} />
       <Route path="/management/departments/:id/edit" element={<WorkspacePage><DepartmentEditPage /></WorkspacePage>} />
       <Route path="/management/positions" element={<WorkspacePage><PositionsPage /></WorkspacePage>} />

@@ -2,7 +2,7 @@ import { httpClient } from '../../lib/http-client';
 export type Page<T> = { items: T[]; page: number; limit: number; total: number };
 export type Department = { id: string; code: string; name: string; parent_id: string | null; status: string; departments?: { name: string } | null };
 export type Position = { id: string; code: string; name: string; level: number; status: string };
-export type User = { id: string; employee_code: string; username: string; full_name: string; email: string; department_id: string; position_id: string; direct_manager_id: string | null; status: string; departments?: { name: string }; positions?: { name: string }; users?: { full_name: string } | null };
+export type User = { work_group_id?: string | null; work_group?: { id: string; name: string } | null; id: string; employee_code: string; username: string; full_name: string; email: string; department_id: string; position_id: string; direct_manager_id: string | null; status: string; departments?: { name: string }; positions?: { name: string }; users?: { full_name: string } | null };
 export type UserFilterOptions = {
  departments: Pick<Department, 'id' | 'code' | 'name' | 'status'>[];
  positions: Pick<Position, 'id' | 'code' | 'name' | 'level' | 'status'>[];

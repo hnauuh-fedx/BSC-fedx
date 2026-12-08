@@ -9,9 +9,10 @@ import { normalizeUsername } from '../../common/username';
 import { CreateUserDto, ResetPasswordDto, UpdateUserDto, UserQueryDto } from './users.dto';
 import { BscReviewerResolver } from '../bsc-reviewers/bsc-reviewer-resolver';
 import { transferOpenEmployeeBsc } from './employee-bsc-organization-transfer';
+import { validateWorkGroupAssignment } from '../work-groups/work-group-access';
 
 type Db = PrismaService | Prisma.TransactionClient;
-const safeUser = { id: true, employee_code: true, username: true, full_name: true, email: true, department_id: true, position_id: true, direct_manager_id: true, status: true, last_login_at: true, created_at: true, updated_at: true, deleted_at: true, departments: { select: { id: true, code: true, name: true } }, positions: { select: { id: true, code: true, name: true, level: true } }, users: { select: { id: true, employee_code: true, full_name: true, email: true, status: true } } } as const;
+const safeUser = { id: true, employee_code: true, username: true, full_name: true, email: true, department_id: true, position_id: true, direct_manager_id: true, work_group_id: true, work_group: { select: { id: true, name: true } }, status: true, last_login_at: true, created_at: true, updated_at: true, deleted_at: true, departments: { select: { id: true, code: true, name: true } }, positions: { select: { id: true, code: true, name: true, level: true } }, users: { select: { id: true, employee_code: true, full_name: true, email: true, status: true } } } as const;
 
 @Injectable()
 export class UsersService {
@@ -73,7 +74,7 @@ export class UsersService {
     };
   }
   async findOne(actor: AuthUser, id: string) { return this.userInScope(actor, id); }
-  async create(actor: AuthUser, dto: CreateUserDto) { if (!this.scope.canAccessGlobal(actor) && !this.scope.canAccessDepartment(actor, dto.departmentId)) throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Bạn không có quyền tạo người dùng trong đơn vị này.' }); if (dto.employeeCode && isGeneratedCode('USER', dto.employeeCode)) throw new BadRequestException({ code: 'USER_CODE_RESERVED', message: 'Định dạng mã nhân viên này do hệ thống tự động cấp.' }); const password_hash = await argon2.hash(dto.password); try { return await this.prisma.$transaction(async db => { await this.ensureActiveReferences(db, dto.departmentId, dto.positionId); const assignment = await this.validateRoleAssignment(db, actor, dto.roleId, dto.roleScopeType, dto.departmentId); const id = crypto.randomUUID(); await this.validateManager(db, actor, id, dto.directManagerId); const employeeCode = dto.employeeCode?.trim() || await generateCode(db, 'USER'); const user = await db.users.create({ data: { id, employee_code: employeeCode, username: normalizeUsername(dto.username), full_name: dto.fullName.trim(), email: dto.email.trim().toLowerCase(), password_hash, department_id: dto.departmentId, position_id: dto.positionId, direct_manager_id: dto.directManagerId ?? null }, select: safeUser }); await db.user_roles.create({ data: { user_id: user.id, role_id: assignment.role.id, scope_type: dto.roleScopeType, scope_id: assignment.scopeId, assigned_by: actor.id } }); if (dto.directManagerId) await db.manager_relationships.create({ data: { employee_id: user.id, manager_id: dto.directManagerId, start_date: new Date(), is_primary: true } }); await this.audit(db, actor, 'USER_CREATED', user.id, null, { employeeCode: user.employee_code, username: user.username, departmentId: user.department_id, positionId: user.position_id, directManagerId: user.direct_manager_id, roleCode: assignment.role.code, roleScopeType: dto.roleScopeType, roleScopeId: assignment.scopeId }); return user; }); } catch (e) { if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Tên đăng nhập, mã nhân viên hoặc email đã tồn tại.'); throw e; } }
+  async create(actor: AuthUser, dto: CreateUserDto) { if (!this.scope.canAccessGlobal(actor) && !this.scope.canAccessDepartment(actor, dto.departmentId)) throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Bạn không có quyền tạo người dùng trong đơn vị này.' }); if (dto.employeeCode && isGeneratedCode('USER', dto.employeeCode)) throw new BadRequestException({ code: 'USER_CODE_RESERVED', message: 'Định dạng mã nhân viên này do hệ thống tự động cấp.' }); const password_hash = await argon2.hash(dto.password); try { return await this.prisma.$transaction(async db => { await this.ensureActiveReferences(db, dto.departmentId, dto.positionId); const assignment = await this.validateRoleAssignment(db, actor, dto.roleId, dto.roleScopeType, dto.departmentId); const workGroupId = dto.workGroupId == null ? null : await validateWorkGroupAssignment(db, actor, dto.departmentId, dto.workGroupId); const id = crypto.randomUUID(); await this.validateManager(db, actor, id, dto.directManagerId); const employeeCode = dto.employeeCode?.trim() || await generateCode(db, 'USER'); const user = await db.users.create({ data: { id, employee_code: employeeCode, username: normalizeUsername(dto.username), full_name: dto.fullName.trim(), email: dto.email.trim().toLowerCase(), password_hash, department_id: dto.departmentId, position_id: dto.positionId, work_group_id: workGroupId, direct_manager_id: dto.directManagerId ?? null }, select: safeUser }); await db.user_roles.create({ data: { user_id: user.id, role_id: assignment.role.id, scope_type: dto.roleScopeType, scope_id: assignment.scopeId, assigned_by: actor.id } }); if (dto.directManagerId) await db.manager_relationships.create({ data: { employee_id: user.id, manager_id: dto.directManagerId, start_date: new Date(), is_primary: true } }); await this.audit(db, actor, 'USER_CREATED', user.id, null, { employeeCode: user.employee_code, username: user.username, departmentId: user.department_id, positionId: user.position_id, directManagerId: user.direct_manager_id, roleCode: assignment.role.code, roleScopeType: dto.roleScopeType, roleScopeId: assignment.scopeId, workGroupId }); return user; }); } catch (e) { if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Tên đăng nhập, mã nhân viên hoặc email đã tồn tại.'); throw e; } }
   async update(actor: AuthUser, id: string, dto: UpdateUserDto) {
     const old = await this.userInScope(actor, id);
     if (dto.employeeCode !== undefined && dto.employeeCode.trim() !== old.employee_code && isGeneratedCode('USER', dto.employeeCode)) {
@@ -102,6 +103,9 @@ export class UsersService {
       return await this.prisma.$transaction(async db => {
         await this.ensureActiveReferences(db, target.departmentId, target.positionId);
         await this.validateManager(db, actor, id, target.directManagerId);
+        const workGroupId = dto.workGroupId !== undefined
+          ? await validateWorkGroupAssignment(db, actor, target.departmentId, dto.workGroupId)
+          : target.departmentId === old.department_id ? old.work_group_id : null;
         const changed = await db.users.updateMany({ where: { id, updated_at: old.updated_at }, data: {
           ...(dto.employeeCode !== undefined ? { employee_code: dto.employeeCode.trim() } : {}),
           ...(dto.username !== undefined ? { username: normalizeUsername(dto.username) } : {}),
@@ -110,6 +114,7 @@ export class UsersService {
           ...(dto.departmentId !== undefined ? { department_id: dto.departmentId } : {}),
           ...(dto.positionId !== undefined ? { position_id: dto.positionId } : {}),
           ...(dto.directManagerId !== undefined ? { direct_manager_id: dto.directManagerId } : {}),
+          ...(workGroupId !== old.work_group_id ? { work_group_id: workGroupId } : {}),
           updated_at: new Date(),
         } });
         if (changed.count !== 1) {
@@ -127,6 +132,11 @@ export class UsersService {
             reason: transferReason!,
             source: 'USER_UPDATE',
           });
+        }
+        if (workGroupId !== old.work_group_id) {
+          await this.audit(db, actor, 'USER_WORK_GROUP_CHANGED', id,
+            { departmentId: old.department_id, workGroupId: old.work_group_id },
+            { departmentId: target.departmentId, workGroupId });
         }
         await this.audit(db, actor, 'USER_UPDATED', id,
           { employeeCode: old.employee_code, username: old.username, departmentId: old.department_id, positionId: old.position_id, directManagerId: old.direct_manager_id },

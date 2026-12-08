@@ -1,5 +1,11 @@
 export const ADMINISTRATION_DESTINATIONS = [
   {
+    permissions: ['work_group.manage'],
+    label: 'Nhóm công việc',
+    description: 'Quản lý nhóm công việc theo phòng ban.',
+    href: '/management/work-groups',
+  },
+  {
     permissions: ['user.view'],
     label: 'Người dùng',
     description: 'Quản lý tài khoản, trạng thái và quan hệ quản lý.',

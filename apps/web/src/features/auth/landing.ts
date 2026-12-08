@@ -114,6 +114,7 @@ export function canAccessWorkspacePath(pathname: string, permissions: readonly s
     ]);
   }
   if (pathname === '/employee-bsc') return permissions.includes('bsc.view.own');
+  if (pathname === '/management/work-groups') return permissions.includes('work_group.manage');
   if (pathname === '/management/organization') {
     return hasAnyWorkspacePermission(permissions, ['user.view', 'department.view', 'position.view']);
   }

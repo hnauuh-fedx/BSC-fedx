@@ -1,0 +1,34 @@
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { AuthUser } from '../../common/types/auth-user.type';
+
+export const MANAGE_WORK_GROUPS = 'work_group.manage';
+export const ASSIGN_WORK_GROUPS = 'work_group.assign';
+
+export function workGroupDepartmentScope(actor: AuthUser, permission: string): Prisma.departmentsWhereInput {
+  const roles = actor.roles.filter(role => role.permissions?.includes(permission));
+  if (roles.some(role => role.scopeType === 'GLOBAL'
+    && (permission === ASSIGN_WORK_GROUPS || role.code === 'DIRECTOR'))) return { status: 'ACTIVE' };
+  return { id: { in: roles.flatMap(role => role.scopeType === 'DEPARTMENT' && role.scopeId
+    && (permission === ASSIGN_WORK_GROUPS || role.code === 'MANAGER') ? [role.scopeId] : []) } };
+}
+
+export async function validateWorkGroupAssignment(
+  db: Prisma.TransactionClient, actor: AuthUser, departmentId: string, groupId: string | null,
+) {
+  const department = await db.departments.findFirst({
+    where: { AND: [{ id: departmentId }, workGroupDepartmentScope(actor, ASSIGN_WORK_GROUPS)] },
+    select: { id: true },
+  });
+  if (!department) throw new ForbiddenException('Bạn không có quyền gán nhóm công việc trong phòng ban này.');
+  if (groupId === null) return null;
+
+  // Serialize assignments with archival so an archived group cannot gain a member.
+  const [group] = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM work_groups
+    WHERE id = ${groupId}::uuid AND department_id = ${departmentId}::uuid AND archived_at IS NULL
+    FOR UPDATE
+  `;
+  if (!group) throw new BadRequestException('Nhóm công việc phải đang hoạt động và thuộc đúng phòng ban.');
+  return group.id;
+}

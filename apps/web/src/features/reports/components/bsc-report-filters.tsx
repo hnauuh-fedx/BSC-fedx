@@ -85,6 +85,7 @@ export const EmployeeCombobox: React.FC<{
 };
 
 export type ReportFilterValues = {
+  workGroupId: string;
   departmentId: string;
   employeeId: string;
   search: string;
@@ -94,6 +95,25 @@ export type ReportFilterValues = {
   sortBy: string;
   sortOrder: string;
 };
+
+export const WorkGroupFilter: React.FC<{
+  id: string;
+  value: string;
+  departmentId: string;
+  options: ReportOptions | null;
+  onChange: (value: string) => void;
+}> = ({ id, value, departmentId, options, onChange }) => (
+  <FilterSelect id={id} label="Nhóm công việc" value={value} onChange={onChange} options={[
+    { value: ALL, label: 'Tất cả nhóm' },
+    ...(options?.workGroups ?? [])
+      .filter(group => departmentId === ALL || group.department_id === departmentId)
+      .map(group => ({
+        value: group.id,
+        label: [group.name, departmentId === ALL ? options?.departments.find(department => department.id === group.department_id)?.name : null,
+          group.archived_at ? 'Đã lưu trữ' : null].filter(Boolean).join(' · '),
+      })),
+  ]}/>
+);
 
 export const BscReportFilters: React.FC<{
   options: ReportOptions | null;
@@ -130,7 +150,7 @@ export const BscReportFilters: React.FC<{
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         {isManagement && (
-          <FieldGroup className="grid grid-cols-3 items-end gap-4">
+          <FieldGroup className="grid items-end gap-4 md:grid-cols-2 xl:grid-cols-4">
             <FilterSelect
               id="report-department"
               label="Phòng ban"
@@ -141,6 +161,8 @@ export const BscReportFilters: React.FC<{
                 ...(options?.departments ?? []).map(item => ({ value: item.id, label: item.name })),
               ]}
             />
+            <WorkGroupFilter id="report-work-group" value={values.workGroupId} departmentId={values.departmentId}
+              options={options} onChange={value => onChange('workGroupId', value)}/>
             <EmployeeCombobox
               value={values.employeeId}
               options={options?.employees ?? []}

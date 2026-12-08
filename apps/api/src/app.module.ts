@@ -13,6 +13,7 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { DepartmentBscModule } from './modules/department-bsc/department-bsc.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { BscMinutesModule } from './modules/bsc-minutes/bsc-minutes.module';
+import { WorkGroupsModule } from './modules/work-groups/work-groups.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { BscMinutesModule } from './modules/bsc-minutes/bsc-minutes.module';
     DepartmentBscModule,
     NotificationsModule,
     BscMinutesModule,
+    WorkGroupsModule,
   ],
 })
 export class AppModule {}

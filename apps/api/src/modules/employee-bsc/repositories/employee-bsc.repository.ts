@@ -420,12 +420,17 @@ export class EmployeeBscRepository {
       const now = new Date();
       const approved = action === 'APPROVE_EVALUATION';
       const targetStatus = approved ? 'APPROVED' : 'RETURNED';
+      const groupSnapshot = approved && !snapshot.work_group_captured_at ? {
+        work_group_captured_at: now,
+        work_group_snapshot_id: snapshot.work_group?.id ?? null,
+        work_group_snapshot_name: snapshot.work_group?.name ?? null,
+      } : {};
       const changed = await db.employee_bsc.updateMany({
         where: { id, plan_status: 'APPROVED', evaluation_status: 'SUBMITTED' },
         data: approved ? {
           evaluation_status: targetStatus, evaluation_approved_at: now, evaluation_approved_by: actor.id, locked_at: now,
           manager_total_score: scoring.canonicalTotalWeightedScore, final_score: scoring.canonicalTotalWeightedScore,
-          final_grade: scoring.classification, updated_at: now,
+          final_grade: scoring.classification, updated_at: now, ...groupSnapshot,
         } : {
           evaluation_status: targetStatus, evaluation_approved_at: null, evaluation_approved_by: null, locked_at: null,
           manager_total_score: null, final_score: null, final_grade: null, updated_at: now,
@@ -1311,15 +1316,21 @@ export class EmployeeBscRepository {
   private workflowSnapshot(db: Transaction, id: string) {
     return db.employee_bsc.findUnique({ where: { id }, select: {
       id: true, employee_id: true, department_id: true, direct_manager_id: true,
-      plan_status: true, evaluation_status: true, final_score: true,
+      plan_status: true, evaluation_status: true, final_score: true, work_group_captured_at: true,
       bsc_cycles: { select: { status: true } },
-      users_employee_bsc_employee_idTousers: { select: { status: true, deleted_at: true, direct_manager_id: true } },
+      users_employee_bsc_employee_idTousers: { select: { status: true, deleted_at: true, direct_manager_id: true,
+        work_group: { select: { id: true, name: true, department_id: true, archived_at: true } },
+      } },
       departments: { select: { status: true } }, positions: { select: { status: true } },
       employee_bsc_items: { select: { id: true, kpi_name: true, calculation_method: true, target_value: true, target_text: true, actual_value: true, weight: true } },
     } }).then((bsc) => bsc ? ({
       id: bsc.id, employee_id: bsc.employee_id, department_id: bsc.department_id,
       direct_manager_id: bsc.direct_manager_id, plan_status: bsc.plan_status,
       evaluation_status: bsc.evaluation_status, final_score: bsc.final_score,
+      work_group_captured_at: bsc.work_group_captured_at,
+      work_group: bsc.users_employee_bsc_employee_idTousers.work_group?.department_id === bsc.department_id
+        && !bsc.users_employee_bsc_employee_idTousers.work_group.archived_at
+        ? bsc.users_employee_bsc_employee_idTousers.work_group : null,
       cycle_status: bsc.bsc_cycles.status,
       owner_status: bsc.users_employee_bsc_employee_idTousers.status,
       owner_deleted_at: bsc.users_employee_bsc_employee_idTousers.deleted_at,

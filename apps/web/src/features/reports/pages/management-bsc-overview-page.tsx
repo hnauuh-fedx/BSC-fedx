@@ -24,6 +24,7 @@ type OverviewState = ManagementOverviewFilterValues & { page: number };
 const initialState = (params: URLSearchParams): OverviewState => ({
   cycleId: params.get('cycleId') ?? '',
   departmentId: params.get('departmentId') ?? OVERVIEW_ALL,
+  workGroupId: params.get('workGroupId') ?? OVERVIEW_ALL,
   employeeId: params.get('employeeId') ?? OVERVIEW_ALL,
   search: params.get('search') ?? '',
   planStatus: params.get('planStatus') ?? OVERVIEW_ALL,
@@ -45,6 +46,7 @@ const apiFilters = (state: OverviewState, search: string) => ({
   viewScope: 'MANAGEMENT',
   cycleId: state.cycleId || undefined,
   departmentId: state.departmentId === OVERVIEW_ALL ? undefined : state.departmentId,
+  workGroupId: state.workGroupId === OVERVIEW_ALL ? undefined : state.workGroupId,
   employeeId: state.employeeId === OVERVIEW_ALL ? undefined : state.employeeId,
   planStatus: state.planStatus === OVERVIEW_ALL ? undefined : state.planStatus,
   evaluationStatus: state.evaluationStatus === OVERVIEW_ALL ? undefined : state.evaluationStatus,
@@ -61,6 +63,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
   const [state, setState] = useState<OverviewState>(() => initialState(urlState));
   const [debouncedSearch, setDebouncedSearch] = useState(state.search);
   const [options, setOptions] = useState<ReportOptions | null>(null);
+  const [groupEmployees, setGroupEmployees] = useState<ReportOptions['employees']>([]);
   const [defaultCycleId, setDefaultCycleId] = useState('');
   const [dashboard, setDashboard] = useState<ManagementDashboard | null>(null);
   const [page, setPage] = useState<ReportPage | null>(null);
@@ -159,6 +162,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
     const next = new URLSearchParams();
     if (state.cycleId) next.set('cycleId', state.cycleId);
     if (state.departmentId !== OVERVIEW_ALL) next.set('departmentId', state.departmentId);
+    if (state.workGroupId !== OVERVIEW_ALL) next.set('workGroupId', state.workGroupId);
     if (state.employeeId !== OVERVIEW_ALL) next.set('employeeId', state.employeeId);
     if (state.search) next.set('search', state.search);
     if (state.planStatus !== OVERVIEW_ALL) next.set('planStatus', state.planStatus);
@@ -168,14 +172,34 @@ export const ManagementBscOverviewPage: React.FC = () => {
     setUrlState(next, { replace: true });
   }, [initialized, setUrlState, state]);
 
+  useEffect(() => {
+    let active = true;
+    setGroupEmployees([]);
+    if (!initialized || state.workGroupId === OVERVIEW_ALL) return () => { active = false; };
+    reportsApi.options({
+      viewScope: 'MANAGEMENT', cycleId: state.cycleId || undefined, workGroupId: state.workGroupId,
+      departmentId: state.departmentId === OVERVIEW_ALL ? undefined : state.departmentId,
+    }).then(result => {
+      if (active) setGroupEmployees(result.employees);
+    }).catch(cause => {
+      if (active) setError(cause instanceof Error ? cause.message : 'Không thể tải nhân viên theo nhóm.');
+    });
+    return () => { active = false; };
+  }, [initialized, state.cycleId, state.departmentId, state.workGroupId]);
+
   const employees = useMemo(() => {
+    if (state.workGroupId !== OVERVIEW_ALL) return groupEmployees;
     if (!options || state.departmentId === OVERVIEW_ALL) return options?.employees ?? [];
     return options.employees.filter(item => item.department_id === state.departmentId);
-  }, [options, state.departmentId]);
+  }, [options, state.departmentId, state.workGroupId, groupEmployees]);
 
   const updateFilter = (key: keyof ManagementOverviewFilterValues, value: string) => {
     setState(current => {
       const next = { ...current, [key]: value, page: 1 };
+      if (key === 'departmentId') next.workGroupId = OVERVIEW_ALL;
+      if (key === 'workGroupId' || (key === 'cycleId' && current.workGroupId !== OVERVIEW_ALL)) {
+        next.employeeId = OVERVIEW_ALL;
+      }
       if (key === 'departmentId' && current.employeeId !== OVERVIEW_ALL) {
         const selectedEmployee = options?.employees.find(item => item.id === current.employeeId);
         if (value !== OVERVIEW_ALL && selectedEmployee?.department_id !== value) {
@@ -190,6 +214,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
     ...current,
     cycleId: defaultCycleId,
     departmentId: OVERVIEW_ALL,
+    workGroupId: OVERVIEW_ALL,
     employeeId: OVERVIEW_ALL,
     search: '',
     planStatus: OVERVIEW_ALL,
@@ -200,6 +225,7 @@ export const ManagementBscOverviewPage: React.FC = () => {
 
   const activeFilterCount = [
     state.departmentId,
+    state.workGroupId,
     state.employeeId,
     state.planStatus,
     state.evaluationStatus,
@@ -258,16 +284,16 @@ export const ManagementBscOverviewPage: React.FC = () => {
 
           {page.items.length === 0 ? <EmptyState message="Không có BSC phù hợp với bộ lọc hiện tại."/> : <>
             <div className="flex flex-col gap-3 md:hidden">{page.items.map(item => <Card key={item.id}>
-              <CardHeader><CardTitle>{item.employeeName}</CardTitle><CardDescription>{item.employeeCode} · {item.departmentName}</CardDescription></CardHeader>
+              <CardHeader><CardTitle>{item.employeeName}</CardTitle><CardDescription>{item.employeeCode} · {item.departmentName} · {item.workGroupName ?? 'Chưa phân loại'}</CardDescription></CardHeader>
               <CardContent><dl><dt>Kỳ</dt><dd>{item.cycleName}</dd><dt>Kế hoạch</dt><dd><BscStatusBadge status={item.planStatus}/></dd><dt>Đánh giá</dt><dd><BscStatusBadge status={item.evaluationStatus}/></dd></dl></CardContent>
               <CardFooter><Button className="min-h-11 w-full" variant="outline" asChild><Link to={`/employee-bsc/${item.id}`}>Xem chi tiết</Link></Button></CardFooter>
             </Card>)}</div>
             <Card className="hidden md:flex">
               <CardHeader><CardTitle>BSC trong phạm vi quản lý</CardTitle><CardDescription>{page.total} BSC phù hợp.</CardDescription></CardHeader>
               <CardContent><Table>
-                <TableHeader><TableRow><TableHead>Nhân viên</TableHead><TableHead>Mã nhân viên</TableHead><TableHead>Đơn vị</TableHead><TableHead>Kỳ</TableHead><TableHead>Kế hoạch</TableHead><TableHead>Đánh giá</TableHead><TableHead className="text-right">Thao tác</TableHead></TableRow></TableHeader>
+                <TableHeader><TableRow><TableHead>Nhân viên</TableHead><TableHead>Mã nhân viên</TableHead><TableHead>Đơn vị</TableHead><TableHead>Nhóm công việc</TableHead><TableHead>Kỳ</TableHead><TableHead>Kế hoạch</TableHead><TableHead>Đánh giá</TableHead><TableHead className="text-right">Thao tác</TableHead></TableRow></TableHeader>
                 <TableBody>{page.items.map(item => <TableRow key={item.id}>
-                  <TableCell>{item.employeeName}</TableCell><TableCell>{item.employeeCode}</TableCell><TableCell>{item.departmentName}</TableCell><TableCell>{item.cycleName}</TableCell>
+                  <TableCell>{item.employeeName}</TableCell><TableCell>{item.employeeCode}</TableCell><TableCell>{item.departmentName}</TableCell><TableCell>{item.workGroupName ?? 'Chưa phân loại'}</TableCell><TableCell>{item.cycleName}</TableCell>
                   <TableCell><BscStatusBadge status={item.planStatus}/></TableCell><TableCell><BscStatusBadge status={item.evaluationStatus}/></TableCell>
                   <TableCell className="text-right"><Button variant="outline" size="sm" asChild><Link to={`/employee-bsc/${item.id}`}>Xem chi tiết</Link></Button></TableCell>
                 </TableRow>)}</TableBody>

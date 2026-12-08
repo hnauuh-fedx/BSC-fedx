@@ -300,6 +300,20 @@ model departments {
   other_departments departments[]   @relation("departmentsTodepartments")
   employee_bsc      employee_bsc[]
   users             users[]
+  work_groups       work_groups[]
+}
+
+model work_groups {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  department_id String      @db.Uuid
+  name          String      @db.VarChar(100)
+  name_key      String      @db.VarChar(150)
+  archived_at   DateTime?   @db.Timestamptz(6)
+  department    departments @relation(fields: [department_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "work_groups_department_fk")
+  members       users[]
+
+  @@unique([id, department_id], map: "work_groups_id_department_uq")
+  @@index([department_id, archived_at], map: "work_groups_department_active_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -310,6 +324,9 @@ model employee_bsc {
   employee_id                                 String                 @db.Uuid
   department_id                               String                 @db.Uuid
   position_id                                 String                 @db.Uuid
+  work_group_snapshot_id                      String?                @db.Uuid
+  work_group_snapshot_name                    String?                @db.VarChar(100)
+  work_group_captured_at                      DateTime?              @db.Timestamptz(6)
   direct_manager_id                           String?                @db.Uuid
   template_id                                 String?                @db.Uuid
   template_version                            Int?
@@ -362,6 +379,7 @@ model employee_bsc {
   @@unique([cycle_id, employee_id], map: "employee_bsc_cycle_employee_uq")
   @@index([plan_status], map: "employee_bsc_plan_status_idx")
   @@index([evaluation_status], map: "employee_bsc_evaluation_status_idx")
+  @@index([work_group_snapshot_id], map: "employee_bsc_work_group_snapshot_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -490,6 +508,8 @@ model users {
   password_hash                                                  String
   appearance_theme                                               String                  @default("DEFAULT") @db.VarChar(30)
   department_id                                                  String                  @db.Uuid
+  work_group_id                                                  String?                 @db.Uuid
+  work_group                                                     work_groups?            @relation(fields: [work_group_id, department_id], references: [id, department_id], onUpdate: NoAction, onDelete: NoAction, map: "users_work_group_department_fk")
   position_id                                                    String                  @db.Uuid
   direct_manager_id                                              String?                 @db.Uuid
   status                                                         String                  @default("ACTIVE") @db.VarChar(20)
@@ -549,6 +569,7 @@ model users {
   bsc_minutes_events     bsc_minutes_events[]
 
   @@index([department_id], map: "users_department_idx")
+  @@index([work_group_id], map: "users_work_group_idx")
   @@index([direct_manager_id], map: "users_direct_manager_idx")
 }
 

@@ -45,12 +45,27 @@ export class BscMinutesService {
 
   async detail(actor: AuthUser, id: string) {
     this.assertGlobalPermission(actor, BSC_MINUTES_PERMISSIONS.VIEW);
-    return this.requireMinutes(this.prisma, id);
+    return this.withDisplayGroups(await this.requireMinutes(this.prisma, id));
   }
 
   async byCycle(actor: AuthUser, cycleId: string) {
     this.assertGlobalPermission(actor, BSC_MINUTES_PERMISSIONS.CREATE);
-    return this.prisma.bsc_minutes.findFirst({ where: { cycle_id: cycleId, archived_at: null }, include: detailInclude });
+    const minutes = await this.prisma.bsc_minutes.findFirst({ where: { cycle_id: cycleId, archived_at: null }, include: detailInclude });
+    return minutes ? this.withDisplayGroups(minutes) : null;
+  }
+
+  private async withDisplayGroups<T extends { cycle_id: string; snapshot: Prisma.JsonValue }>(minutes: T) {
+    const ids = (minutes.snapshot as unknown as BscMinutesSnapshotDto).rows.map(row => row.id);
+    const groups = ids.length ? await this.prisma.employee_bsc.findMany({
+      where: { id: { in: ids }, cycle_id: minutes.cycle_id },
+      select: { id: true, work_group_snapshot_name: true },
+    }) : [];
+    return { ...minutes, ...this.displayGroups(groups) };
+  }
+
+  private displayGroups(rows: Array<{ id: string; work_group_snapshot_name: string | null }>) {
+    const groups = rows.flatMap(row => row.work_group_snapshot_name ? [[row.id, row.work_group_snapshot_name]] : []);
+    return groups.length ? { workGroupNames: Object.fromEntries(groups) } : {};
   }
 
   async approvedAdditions(actor: AuthUser, id: string) {
@@ -60,7 +75,7 @@ export class BscMinutesService {
     const [individuals, collectives] = await Promise.all([
       this.prisma.employee_bsc.findMany({
         where: { cycle_id: minutes.cycle_id, evaluation_status: 'APPROVED', id: { notIn: saved.rows.map((row) => row.id) } },
-        select: { id: true, final_score: true, final_grade: true,
+        select: { id: true, final_score: true, final_grade: true, work_group_snapshot_name: true,
           departments: { select: { id: true, name: true } },
           users_employee_bsc_employee_idTousers: { select: { full_name: true } } },
         orderBy: [{ final_score: 'desc' }, { id: 'asc' }],
@@ -73,6 +88,7 @@ export class BscMinutesService {
       }),
     ]);
     return {
+      ...this.displayGroups(individuals),
       rows: individuals.map((bsc) => ({
         id: bsc.id, employeeName: bsc.users_employee_bsc_employee_idTousers.full_name,
         departmentId: bsc.departments.id, departmentName: bsc.departments.name,

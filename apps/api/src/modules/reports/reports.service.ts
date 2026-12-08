@@ -28,7 +28,10 @@ const reportSelect = {
   id: true, bsc_code: true, employee_id: true, department_id: true, cycle_id: true,
   plan_status: true, evaluation_status: true, employee_total_score: true, manager_total_score: true, final_score: true, final_grade: true,
   plan_approved_at: true, evaluation_approved_at: true, evaluation_approved_by: true, created_at: true, updated_at: true,
-  users_employee_bsc_employee_idTousers: { select: { employee_code: true, full_name: true } },
+  work_group_snapshot_id: true, work_group_snapshot_name: true, work_group_captured_at: true,
+  users_employee_bsc_employee_idTousers: { select: { employee_code: true, full_name: true,
+    work_group: { select: { id: true, name: true, department_id: true, archived_at: true } },
+  } },
   users_employee_bsc_direct_manager_idTousers: { select: { full_name: true } },
   departments: { select: { id: true, name: true } },
   positions: { select: { name: true } },
@@ -160,12 +163,18 @@ export class BscReportsService {
       const departmentScope: Prisma.departmentsWhereInput = access.global
         ? { status: 'ACTIVE' }
         : { id: { in: access.departmentIds }, status: 'ACTIVE' };
-      const [cycles, departments, employees] = await Promise.all([
+      const employeeScope = await this.managementEmployeeOptionsWhere(actor, query, access);
+      const [cycles, departments, employees, workGroups] = await Promise.all([
         this.prisma.bsc_cycles.findMany({ orderBy: [{ year: 'desc' }, { month: 'desc' }], select: { id: true, code: true, name: true, year: true, month: true, status: true } }),
         this.prisma.departments.findMany({ where: departmentScope, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
-        this.prisma.users.findMany({ where: this.eligibleManagementUsersWhere(access), orderBy: { full_name: 'asc' }, select: { id: true, employee_code: true, full_name: true, department_id: true } }),
+        this.prisma.users.findMany({ where: employeeScope, orderBy: { full_name: 'asc' }, select: { id: true, employee_code: true, full_name: true, department_id: true } }),
+        this.prisma.work_groups.findMany({
+          where: { department: departmentScope },
+          select: { id: true, name: true, department_id: true, archived_at: true },
+          orderBy: { name: 'asc' },
+        }),
       ]);
-      return { capabilities, grades: BSC_REPORT_GRADE_OPTIONS, cycles, departments, employees };
+      return { capabilities, grades: BSC_REPORT_GRADE_OPTIONS, cycles, departments, employees, workGroups };
     }
     const bscs = await this.prisma.employee_bsc.findMany({ where: { AND: [scope, this.activeOrganizationWhere()] }, distinct: ['employee_id'], select: { employee_id: true, department_id: true } });
     const employeeIds = bscs.map(row => row.employee_id);
@@ -210,7 +219,7 @@ export class BscReportsService {
         ? await this.prisma.users.findUnique({ where: { id: record.evaluation_approved_by }, select: { full_name: true } }) : null;
       const buffer = await buildBscDetailWorkbook({ sheetName: 'BSC cá nhân', subjectLabel: 'HỌ VÀ TÊN',
         subjectName: record.users_employee_bsc_employee_idTousers.full_name, departmentName: record.departments.name,
-        positionName: record.positions.name, cycleName: record.bsc_cycles.name, cycleYear: record.bsc_cycles.year,
+        positionName: record.positions.name, workGroupName: this.workGroupName(record), cycleName: record.bsc_cycles.name, cycleYear: record.bsc_cycles.year,
         evaluatorName: evaluationApprover?.full_name ?? '',
         implementerName: record.users_employee_bsc_employee_idTousers.full_name,
         totalScore: score.isComplete ? Number(record.final_score ?? score.totalWeightedScore) : null, finalGrade: record.final_grade,
@@ -228,15 +237,15 @@ export class BscReportsService {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'BSC Management'; workbook.created = new Date();
     const sheet = workbook.addWorksheet('BSC Report', { views: [{ state: 'frozen', ySplit: 5 }] });
-    sheet.mergeCells('A1:N1'); sheet.getCell('A1').value = 'BÁO CÁO TỔNG HỢP BSC'; sheet.getCell('A1').font = { bold: true, size: 16 };
-    sheet.mergeCells('A2:N2'); sheet.getCell('A2').value = `Kỳ: ${cycle?.name ?? 'Tất cả kỳ'}`;
-    sheet.mergeCells('A3:N3'); sheet.getCell('A3').value = `Thời gian xuất: ${new Date().toISOString()}`;
-    const headers = ['Mã nhân viên', 'Họ tên', 'Phòng ban', 'Chức danh', 'Quản lý trực tiếp', 'Kỳ BSC', 'Trạng thái kế hoạch', 'Trạng thái đánh giá', 'Tổng tỷ trọng', 'Số KPI', 'Final score', 'Final grade', 'Ngày duyệt kế hoạch', 'Ngày duyệt đánh giá'];
+    sheet.mergeCells('A1:O1'); sheet.getCell('A1').value = 'BÁO CÁO TỔNG HỢP BSC'; sheet.getCell('A1').font = { bold: true, size: 16 };
+    sheet.mergeCells('A2:O2'); sheet.getCell('A2').value = `Kỳ: ${cycle?.name ?? 'Tất cả kỳ'}`;
+    sheet.mergeCells('A3:O3'); sheet.getCell('A3').value = `Thời gian xuất: ${new Date().toISOString()}`;
+    const headers = ['Mã nhân viên', 'Họ tên', 'Phòng ban', 'Chức danh', 'Quản lý trực tiếp', 'Kỳ BSC', 'Trạng thái kế hoạch', 'Trạng thái đánh giá', 'Tổng tỷ trọng', 'Số KPI', 'Final score', 'Final grade', 'Ngày duyệt kế hoạch', 'Ngày duyệt đánh giá', 'Nhóm công việc'];
     const header = sheet.addRow([]); const headerRow = sheet.addRow(headers); void header;
     headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } }; headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
-    for (const row of rows) sheet.addRow([row.employeeCode, row.employeeName, row.departmentName, row.positionName, row.directManagerName, row.cycleName, this.statusLabel(row.planStatus), this.statusLabel(row.evaluationStatus), Number(row.totalWeight), row.kpiCount, row.officialScore === null ? null : Number(row.officialScore), row.officialGrade, row.planApprovedAt, row.evaluationApprovedAt]);
-    sheet.columns = [14, 24, 22, 20, 24, 20, 18, 22, 15, 10, 14, 12, 20, 24].map(width => ({ width }));
-    sheet.autoFilter = { from: 'A5', to: 'N5' };
+    for (const row of rows) sheet.addRow([row.employeeCode, row.employeeName, row.departmentName, row.positionName, row.directManagerName, row.cycleName, this.statusLabel(row.planStatus), this.statusLabel(row.evaluationStatus), Number(row.totalWeight), row.kpiCount, row.officialScore === null ? null : Number(row.officialScore), row.officialGrade, row.planApprovedAt, row.evaluationApprovedAt, row.workGroupName]);
+    sheet.columns = [14, 24, 22, 20, 24, 20, 18, 22, 15, 10, 14, 12, 20, 24, 22].map(width => ({ width }));
+    sheet.autoFilter = { from: 'A5', to: 'O5' };
     const bytes = await workbook.xlsx.writeBuffer();
     await this.prisma.audit_logs.create({ data: { user_id: actor.id, module: 'bsc', entity_type: 'bsc_report', action: 'BSC_REPORT_EXPORTED',
       ip_address: metadata.ipAddress, user_agent: metadata.userAgent,
@@ -250,11 +259,47 @@ export class BscReportsService {
     if (query.cycleId) filters.push({ cycle_id: query.cycleId });
     if (query.departmentId) filters.push({ department_id: query.departmentId });
     if (query.employeeId) filters.push({ employee_id: query.employeeId });
+    if (query.workGroupId) {
+      const group = await this.prisma.work_groups.findUnique({
+        where: { id: query.workGroupId }, select: { department_id: true, archived_at: true },
+      });
+      if (!group) return { id: { in: [] } };
+      const snapshot = { work_group_snapshot_id: query.workGroupId };
+      filters.push(group.archived_at ? snapshot : { OR: [
+        snapshot,
+        { department_id: group.department_id, work_group_captured_at: null, evaluation_status: { not: 'APPROVED' },
+          users_employee_bsc_employee_idTousers: { work_group: { id: query.workGroupId, archived_at: null } } },
+      ] });
+    }
     if (query.planStatus) filters.push({ plan_status: query.planStatus });
     if (query.evaluationStatus) filters.push({ evaluation_status: query.evaluationStatus });
     if (query.finalGrade) filters.push({ evaluation_status: 'APPROVED', final_grade: query.finalGrade });
     if (query.search?.trim()) filters.push({ users_employee_bsc_employee_idTousers: { OR: [{ employee_code: { contains: query.search.trim(), mode: 'insensitive' } }, { full_name: { contains: query.search.trim(), mode: 'insensitive' } }] } });
     return { AND: filters };
+  }
+
+  private async managementEmployeeOptionsWhere(actor: AuthUser, query: BscReportFilterDto, access: ReportAccess): Promise<Prisma.usersWhereInput> {
+    if (!query.workGroupId) return this.eligibleManagementUsersWhere(access);
+    const where = await this.where(actor, {
+      viewScope: 'MANAGEMENT', cycleId: query.cycleId, departmentId: query.departmentId, workGroupId: query.workGroupId,
+    }, access);
+    const matches = await this.prisma.employee_bsc.findMany({
+      where, distinct: ['employee_id'], select: { employee_id: true },
+    });
+    const currentMembers = this.eligibleManagementUsersWhere(access, [
+      { work_group: { id: query.workGroupId, archived_at: null } },
+      ...(query.departmentId ? [{ department_id: query.departmentId }] : []),
+      ...(query.cycleId ? [{ employee_bsc_employee_bsc_employee_idTousers: { none: { cycle_id: query.cycleId } } }] : []),
+    ]);
+    return { OR: [{ id: { in: matches.map(row => row.employee_id) } }, currentMembers] };
+  }
+
+  private workGroupName(record: ReportRecord): string {
+    const current = record.users_employee_bsc_employee_idTousers.work_group;
+    const name = record.work_group_captured_at || record.evaluation_status === 'APPROVED'
+      ? record.work_group_snapshot_name
+      : current?.department_id === record.department_id && !current.archived_at ? current.name : null;
+    return name ?? 'Chưa phân loại';
   }
 
   private scopeWhere(
@@ -318,6 +363,7 @@ export class BscReportsService {
         employeeCode: record.users_employee_bsc_employee_idTousers.employee_code,
         employeeName: record.users_employee_bsc_employee_idTousers.full_name,
         departmentId: record.department_id, departmentName: record.departments.name,
+        workGroupName: this.workGroupName(record),
         positionName: record.positions.name, directManagerName: record.users_employee_bsc_direct_manager_idTousers?.full_name ?? '',
         cycleId: record.cycle_id, cycleCode: record.bsc_cycles.code, cycleName: record.bsc_cycles.name,
         planStatus: record.plan_status, evaluationStatus: record.evaluation_status,
@@ -370,6 +416,7 @@ export class BscReportsService {
 
   private async notCreated(cycleId: string, access: ReportAccess, query: BscReportFilterDto) {
     const filters: Prisma.usersWhereInput[] = [];
+    if (query.workGroupId) filters.push({ work_group: { id: query.workGroupId, archived_at: null } });
     if (query.departmentId) filters.push({ department_id: query.departmentId });
     if (query.employeeId) filters.push({ id: query.employeeId });
     if (query.search?.trim()) {
@@ -453,6 +500,6 @@ export class BscReportsService {
       throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Bạn không có quyền truy cập đơn vị này.' });
     }
   }
-  private safeFilters(query: BscReportFilterDto) { return { viewScope: query.viewScope, cycleId: query.cycleId, departmentId: query.departmentId, employeeId: query.employeeId, planStatus: query.planStatus, evaluationStatus: query.evaluationStatus, finalGrade: query.finalGrade, search: query.search?.slice(0, 100) }; }
+  private safeFilters(query: BscReportFilterDto) { return { viewScope: query.viewScope, cycleId: query.cycleId, departmentId: query.departmentId, employeeId: query.employeeId, workGroupId: query.workGroupId, planStatus: query.planStatus, evaluationStatus: query.evaluationStatus, finalGrade: query.finalGrade, search: query.search?.slice(0, 100) }; }
   private statusLabel(status: string) { return WORKFLOW_STATUS_LABELS[status] ?? status; }
 }

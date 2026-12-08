@@ -51,6 +51,7 @@ export const BscReportTable: React.FC<{
                 <>
                   <TableHead>Họ tên</TableHead>
                   <TableHead>Phòng ban</TableHead>
+                  <TableHead>Nhóm công việc</TableHead>
                   <TableHead>Chức danh</TableHead>
                 </>
               )}
@@ -84,6 +85,7 @@ export const BscReportTable: React.FC<{
                       </Link>
                     </TableCell>
                     <TableCell>{row.departmentName}</TableCell>
+                    <TableCell>{row.workGroupName ?? 'Chưa phân loại'}</TableCell>
                     <TableCell>{row.positionName}</TableCell>
                   </>
                 )}

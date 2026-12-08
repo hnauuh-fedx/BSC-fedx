@@ -41,6 +41,7 @@ const initialReportViewState = (urlState: URLSearchParams): ReportViewState => (
   tab: urlState.get('view') === 'list' ? 'list' : 'overview',
   cycleId: urlState.get('cycleId') ?? ALL,
   departmentId: urlState.get('departmentId') ?? ALL,
+  workGroupId: urlState.get('workGroupId') ?? ALL,
   employeeId: urlState.get('employeeId') ?? ALL,
   planStatus: urlState.get('planStatus') ?? ALL,
   evaluationStatus: urlState.get('evaluationStatus') ?? ALL,
@@ -53,17 +54,22 @@ const initialReportViewState = (urlState: URLSearchParams): ReportViewState => (
 
 const reportViewReducer = (state: ReportViewState, action: ReportViewAction): ReportViewState => {
   if (action.type === 'set-filter') {
-    return { ...state, [action.key]: action.value, page: 1 };
+    const next = { ...state, [action.key]: action.value, page: 1 };
+    if (action.key === 'departmentId') next.workGroupId = ALL;
+    if (action.key === 'departmentId' || action.key === 'workGroupId'
+      || (action.key === 'cycleId' && state.workGroupId !== ALL)) next.employeeId = ALL;
+    return next;
   }
   if (action.type === 'set-tab') return { ...state, tab: action.value };
   if (action.type === 'set-page') return { ...state, page: action.value };
   if (action.type === 'reset-management') {
-    return { ...state, departmentId: ALL, employeeId: ALL, search: '', page: 1 };
+    return { ...state, departmentId: ALL, workGroupId: ALL, employeeId: ALL, search: '', page: 1 };
   }
   return {
     ...state,
     cycleId: ALL,
     departmentId: ALL,
+    workGroupId: ALL,
     employeeId: ALL,
     planStatus: ALL,
     evaluationStatus: ALL,
@@ -167,6 +173,7 @@ export const BscReportPage: React.FC = () => {
     tab,
     cycleId,
     departmentId,
+    workGroupId,
     employeeId,
     planStatus,
     evaluationStatus,
@@ -206,11 +213,17 @@ export const BscReportPage: React.FC = () => {
       .finally(() => setLoadingOptions(false));
   }, [optionsReload, requestedScope]);
 
+  const optionsGroupId = scope === 'MANAGEMENT' && workGroupId !== ALL ? workGroupId : undefined;
+  const optionsDepartmentId = optionsGroupId && departmentId !== ALL ? departmentId : undefined;
+  const optionsCycleId = optionsGroupId && cycleId !== ALL ? cycleId : undefined;
+
   useEffect(() => {
     if (!scope) return;
     const currentRequest = ++scopeOptionsRequestId.current;
     setError('');
-    reportsApi.options({ viewScope: scope })
+    reportsApi.options(optionsGroupId
+      ? { viewScope: scope, workGroupId: optionsGroupId, departmentId: optionsDepartmentId, cycleId: optionsCycleId }
+      : { viewScope: scope })
       .then(result => {
         if (currentRequest === scopeOptionsRequestId.current) setOptions(result);
       })
@@ -219,18 +232,19 @@ export const BscReportPage: React.FC = () => {
           setError(cause instanceof Error ? cause.message : 'Không thể tải bộ lọc theo phạm vi báo cáo.');
         }
       });
-  }, [scope, scopeOptionsReload]);
+  }, [scope, scopeOptionsReload, optionsGroupId, optionsDepartmentId, optionsCycleId]);
 
   const filters = useMemo(() => ({
     viewScope: scope ?? undefined,
     cycleId: cycleId === ALL ? '' : cycleId,
     departmentId: scope === 'MANAGEMENT' && departmentId !== ALL ? departmentId : '',
+    workGroupId: scope === 'MANAGEMENT' && workGroupId !== ALL ? workGroupId : undefined,
     employeeId: scope === 'MANAGEMENT' && employeeId !== ALL ? employeeId : '',
     planStatus: planStatus === ALL ? '' : planStatus,
     evaluationStatus: evaluationStatus === ALL ? '' : evaluationStatus,
     finalGrade: finalGrade === ALL ? '' : finalGrade,
     search: scope === 'MANAGEMENT' ? debouncedSearch : '',
-  }), [scope, cycleId, departmentId, employeeId, planStatus, evaluationStatus, finalGrade, debouncedSearch]);
+  }), [scope, cycleId, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, debouncedSearch]);
 
   useEffect(() => {
     if (!scope) return;
@@ -265,6 +279,7 @@ export const BscReportPage: React.FC = () => {
     next.set('viewScope', scope);
     if (cycleId !== ALL) next.set('cycleId', cycleId);
     if (scope === 'MANAGEMENT' && departmentId !== ALL) next.set('departmentId', departmentId);
+    if (scope === 'MANAGEMENT' && workGroupId !== ALL) next.set('workGroupId', workGroupId);
     if (scope === 'MANAGEMENT' && employeeId !== ALL) next.set('employeeId', employeeId);
     if (planStatus !== ALL) next.set('planStatus', planStatus);
     if (evaluationStatus !== ALL) next.set('evaluationStatus', evaluationStatus);
@@ -274,7 +289,7 @@ export const BscReportPage: React.FC = () => {
     if (sortOrder !== 'desc') next.set('sortOrder', sortOrder);
     if (page > 1) next.set('page', String(page));
     setUrlState(next, { replace: true });
-  }, [scope, tab, cycleId, departmentId, employeeId, planStatus, evaluationStatus, finalGrade, search, sortBy, sortOrder, page, setUrlState]);
+  }, [scope, tab, cycleId, departmentId, workGroupId, employeeId, planStatus, evaluationStatus, finalGrade, search, sortBy, sortOrder, page, setUrlState]);
 
   const changeScope = (value: string) => {
     setScope(value as ViewScope);
@@ -308,6 +323,7 @@ export const BscReportPage: React.FC = () => {
   const activeFilterCount = [
     cycleId,
     scope === 'MANAGEMENT' ? departmentId : ALL,
+    scope === 'MANAGEMENT' ? workGroupId : ALL,
     scope === 'MANAGEMENT' ? employeeId : ALL,
     planStatus,
     evaluationStatus,
@@ -385,7 +401,7 @@ export const BscReportPage: React.FC = () => {
           <BscReportFilters
             options={options}
             isManagement={isManagement}
-            values={{ departmentId, employeeId, search, planStatus, evaluationStatus, finalGrade, sortBy, sortOrder }}
+            values={{ departmentId, workGroupId, employeeId, search, planStatus, evaluationStatus, finalGrade, sortBy, sortOrder }}
             activeFilterCount={activeFilterCount}
             onChange={updateListFilter}
             onReset={resetFilters}
