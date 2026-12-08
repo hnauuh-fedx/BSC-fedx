@@ -372,6 +372,28 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       const managerAuth = auth(await login(localManager.username));
       const remoteAuth = auth(await login(remoteManager.username));
       const assignerAuth = auth(await login(assigner.username));
+      const adminGroup = (await request(server).post('/work-groups').set(assignerAuth)
+        .send({ departmentId: outsideDepartment.id, name: 'Kỹ thuật' }).expect(201)).body;
+      const adminDepartments = await request(server).get('/work-groups/departments').set(assignerAuth).expect(200);
+      assert.ok(adminDepartments.body.some((item: { id: string }) => item.id === outsideDepartment.id));
+      const updatedGroup = await request(server).patch('/work-groups/' + adminGroup.id).set(assignerAuth)
+        .send({ name: 'Kỹ thuật vận hành' }).expect(200);
+      assert.equal(updatedGroup.body.name, 'Kỹ thuật vận hành');
+      const retiredPosition = await prisma.positions.create({
+        data: { code: marker + '_RETIRED', name: 'Chức danh cũ', level: 1, status: 'INACTIVE' },
+      });
+      const legacyManager = await makeUser('WG_LOCK', managerRole.id, outsideDepartment.id, 'DEPARTMENT');
+      const legacyEmployee = await makeUser('WG_LEGACY', employeeRole.id, outsideDepartment.id, 'SELF', legacyManager.id);
+      await prisma.users.update({ where: { id: legacyManager.id }, data: { status: 'LOCKED' } });
+      await prisma.users.update({ where: { id: legacyEmployee.id }, data: { position_id: retiredPosition.id } });
+      const reassigned = await request(server).patch('/users/' + legacyEmployee.id).set(assignerAuth)
+        .send({ workGroupId: adminGroup.id }).expect(200);
+      assert.equal(reassigned.body.work_group_id, adminGroup.id);
+      assert.equal(reassigned.body.position_id, retiredPosition.id);
+      await request(server).patch('/users/' + legacyEmployee.id).set(assignerAuth)
+        .send({ fullName: 'Sửa hồ sơ', workGroupId: null }).expect(400);
+      await request(server).patch('/users/' + legacyEmployee.id).set(assignerAuth).send({ workGroupId: null }).expect(200);
+      await request(server).post('/work-groups/' + adminGroup.id + '/archive').set(assignerAuth).expect(200);
       const group = (await request(server).post('/work-groups').set(managerAuth)
         .send({ departmentId: department.id, name: 'Sale' }).expect(201)).body;
       for (const header of [directorAuth, assignerAuth, managerAuth]) {

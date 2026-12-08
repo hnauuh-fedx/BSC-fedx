@@ -89,7 +89,7 @@ export async function seedPermissions(client: Prisma.TransactionClient): Promise
     create: { code: 'work_group.manage', name: 'Quản lý danh mục nhóm công việc', module: 'work_group' },
     update: {},
   });
-  for (const code of ['MANAGER', 'DIRECTOR']) {
+  for (const code of ['MANAGER', 'DIRECTOR', 'ADMIN']) {
     const roleId = roles.get(code)!.id;
     const permissionId = workGroupManage.id;
     await client.role_permissions.upsert({

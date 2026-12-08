@@ -1,14 +1,21 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SystemConfirmDialogProvider } from '../../../components/system-confirm-dialog';
 import { organizationApi } from '../organization-api';
+import { workGroupsApi } from '../work-groups-api';
 import { UsersPage } from './users-page';
 
+const { allowWorkGroupEdits } = vi.hoisted(() => ({ allowWorkGroupEdits: vi.fn(() => true) }));
 vi.mock('../../auth/components/permission-gate', () => ({
-  PermissionGate: ({ children }: React.PropsWithChildren) => <>{children}</>,
+  PermissionGate: ({ children, allOf }: React.PropsWithChildren<{ allOf?: string[] }>) =>
+    allOf?.includes('work_group.assign') && !allowWorkGroupEdits() ? null : <>{children}</>,
+}));
+
+vi.mock('../work-groups-api', () => ({
+  workGroupsApi: { list: vi.fn() },
 }));
 
 vi.mock('../organization-api', () => ({
@@ -16,6 +23,7 @@ vi.mock('../organization-api', () => ({
     users: vi.fn(),
     userFilterOptions: vi.fn(),
     userStatus: vi.fn(),
+    updateUser: vi.fn(),
   },
 }));
 
@@ -37,6 +45,7 @@ const deferred = <T,>() => {
 describe('UsersPage filters', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    allowWorkGroupEdits.mockReturnValue(true);
     vi.mocked(organizationApi.users).mockResolvedValue({
       items: [{
         id: 'user-1', employee_code: 'NV001', username: 'nguyenvana', full_name: 'Nguyễn Văn A',
@@ -86,6 +95,43 @@ describe('UsersPage filters', () => {
       search: '',
       page: 1,
     })));
+  });
+
+  it('changes a work group from the user list without leaving the current filters', async () => {
+    vi.mocked(workGroupsApi.list).mockResolvedValue([{ id: 'group-1', name: 'Sale' }]);
+    const account = userPage('user-1', 'Nguyễn Văn A').items[0];
+    const updated = { ...account, work_group_id: 'group-1', work_group: { id: 'group-1', name: 'Sale' } };
+    vi.mocked(organizationApi.updateUser).mockImplementation(async () => {
+      vi.mocked(organizationApi.users).mockResolvedValue({
+        ...userPage('user-1', 'Nguyễn Văn A'),
+        items: [updated],
+      });
+      return updated;
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('combobox', { name: 'Đơn vị' }));
+    await user.click(await screen.findByRole('option', { name: 'Marketing' }));
+    const triggers = await screen.findAllByRole('button', { name: 'Đổi nhóm công việc của Nguyễn Văn A' });
+    await user.click(triggers[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'Đổi nhóm công việc' });
+    await waitFor(() => expect(workGroupsApi.list).toHaveBeenCalledWith('department-1'));
+    await user.click(within(dialog).getByRole('combobox', { name: 'Nhóm công việc' }));
+    await user.click(await screen.findByRole('option', { name: 'Sale' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Lưu nhóm' }));
+
+    await waitFor(() => expect(organizationApi.updateUser).toHaveBeenCalledExactlyOnceWith('user-1', { workGroupId: 'group-1' }));
+    expect(await screen.findAllByText('Sale')).not.toHaveLength(0);
+    expect(organizationApi.users).toHaveBeenLastCalledWith(expect.objectContaining({ departmentId: 'department-1', page: 1 }));
+  });
+
+  it('only shows the group name when the actor cannot assign a group', async () => {
+    allowWorkGroupEdits.mockReturnValue(false);
+    renderPage();
+    expect(await screen.findAllByText('Chưa phân loại')).not.toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Đổi nhóm công việc của Nguyễn Văn A' })).not.toBeInTheDocument();
+    expect(workGroupsApi.list).not.toHaveBeenCalled();
   });
 
   it('keeps the user list usable when filter options cannot be loaded', async () => {

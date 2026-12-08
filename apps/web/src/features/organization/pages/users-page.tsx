@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { PermissionGate } from '../../auth/components/permission-gate';
 import { organizationApi } from '../organization-api';
+import { UserWorkGroupEditor } from '../components/user-work-group-editor';
 import type { User, UserFilterOptions } from '../organization-api';
 import { ConfirmButton, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, SearchInput, StatusBadge } from '../management-ui';
 
@@ -143,13 +144,13 @@ export const UsersPage: React.FC = () => {
     {loading ? <LoadingState/> : error ? <ErrorState error={error}/> : items.length === 0 ? <EmptyState/> : <>
       <div className="flex flex-col gap-3 md:hidden">{items.map(user => <Card key={user.id}>
         <CardHeader><CardTitle><Link to={`/management/users/${user.id}`}>{user.full_name}</Link></CardTitle><CardDescription>{user.employee_code} · {user.username}</CardDescription></CardHeader>
-        <CardContent><dl><dt>Email</dt><dd>{user.email}</dd><dt>Đơn vị</dt><dd>{user.departments?.name ?? '—'}</dd><dt>Chức danh</dt><dd>{user.positions?.name ?? '—'}</dd><dt>Trạng thái</dt><dd><StatusBadge status={user.status}/></dd></dl></CardContent>
+        <CardContent><dl><dt>Email</dt><dd>{user.email}</dd><dt>Đơn vị</dt><dd>{user.departments?.name ?? '—'}</dd><dt>Chức danh</dt><dd>{user.positions?.name ?? '—'}</dd><dt>Nhóm công việc</dt><dd><UserWorkGroupEditor user={user} onSaved={() => latestLoad.current()}/></dd><dt>Trạng thái</dt><dd><StatusBadge status={user.status}/></dd></dl></CardContent>
         <CardFooter className="flex flex-col items-stretch gap-2">{actions(user)}</CardFooter>
       </Card>)}</div>
       <Card className="hidden md:flex">
         <CardHeader><CardTitle>Danh sách người dùng</CardTitle><CardDescription>{total} tài khoản phù hợp.</CardDescription></CardHeader>
-        <CardContent><Table><TableHeader><TableRow><TableHead>Mã</TableHead><TableHead>Tên đăng nhập</TableHead><TableHead>Họ tên</TableHead><TableHead>Email</TableHead><TableHead>Đơn vị</TableHead><TableHead>Chức danh</TableHead><TableHead>Trạng thái</TableHead><TableHead className="text-right">Thao tác</TableHead></TableRow></TableHeader>
-          <TableBody>{items.map(user => <TableRow key={user.id}><TableCell>{user.employee_code}</TableCell><TableCell>{user.username}</TableCell><TableCell><Link to={`/management/users/${user.id}`}>{user.full_name}</Link></TableCell><TableCell>{user.email}</TableCell><TableCell>{user.departments?.name ?? '—'}</TableCell><TableCell>{user.positions?.name ?? '—'}</TableCell><TableCell><StatusBadge status={user.status}/></TableCell><TableCell><div className="flex justify-end">{actions(user)}</div></TableCell></TableRow>)}</TableBody>
+        <CardContent><Table><TableHeader><TableRow><TableHead>Mã</TableHead><TableHead>Tên đăng nhập</TableHead><TableHead>Họ tên</TableHead><TableHead>Email</TableHead><TableHead>Đơn vị</TableHead><TableHead>Chức danh</TableHead><TableHead>Nhóm công việc</TableHead><TableHead>Trạng thái</TableHead><TableHead className="text-right">Thao tác</TableHead></TableRow></TableHeader>
+          <TableBody>{items.map(user => <TableRow key={user.id}><TableCell>{user.employee_code}</TableCell><TableCell>{user.username}</TableCell><TableCell><Link to={`/management/users/${user.id}`}>{user.full_name}</Link></TableCell><TableCell>{user.email}</TableCell><TableCell>{user.departments?.name ?? '—'}</TableCell><TableCell>{user.positions?.name ?? '—'}</TableCell><TableCell><UserWorkGroupEditor user={user} onSaved={() => latestLoad.current()}/></TableCell><TableCell><StatusBadge status={user.status}/></TableCell><TableCell><div className="flex justify-end">{actions(user)}</div></TableCell></TableRow>)}</TableBody>
         </Table></CardContent>
       </Card>
     </>}

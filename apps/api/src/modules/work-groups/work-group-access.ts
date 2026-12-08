@@ -8,7 +8,7 @@ export const ASSIGN_WORK_GROUPS = 'work_group.assign';
 export function workGroupDepartmentScope(actor: AuthUser, permission: string): Prisma.departmentsWhereInput {
   const roles = actor.roles.filter(role => role.permissions?.includes(permission));
   if (roles.some(role => role.scopeType === 'GLOBAL'
-    && (permission === ASSIGN_WORK_GROUPS || role.code === 'DIRECTOR'))) return { status: 'ACTIVE' };
+    && (permission === ASSIGN_WORK_GROUPS || role.code === 'DIRECTOR' || role.code === 'ADMIN'))) return { status: 'ACTIVE' };
   return { id: { in: roles.flatMap(role => role.scopeType === 'DEPARTMENT' && role.scopeId
     && (permission === ASSIGN_WORK_GROUPS || role.code === 'MANAGER') ? [role.scopeId] : []) } };
 }
