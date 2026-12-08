@@ -1,4 +1,4 @@
-import { ADMINISTRATION_PERMISSIONS } from '../organization/administration-navigation';
+import { ADMINISTRATION_PERMISSIONS, hasWorkGroupManagementAccess, WORK_GROUPS_PATH } from '../organization/administration-navigation';
 import type { AuthUser } from './types/auth.types';
 
 type ScopedRole = AuthUser['roles'][number];
@@ -114,7 +114,7 @@ export function canAccessWorkspacePath(pathname: string, permissions: readonly s
     ]);
   }
   if (pathname === '/employee-bsc') return permissions.includes('bsc.view.own');
-  if (pathname === '/management/work-groups') return permissions.includes('work_group.manage');
+  if (pathname === WORK_GROUPS_PATH) return hasWorkGroupManagementAccess(permissions, roles);
   if (pathname === '/management/organization') {
     return hasAnyWorkspacePermission(permissions, ['user.view', 'department.view', 'position.view']);
   }

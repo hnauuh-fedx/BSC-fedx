@@ -43,8 +43,7 @@ import {
 import { useAuth } from '../../features/auth/hooks/use-auth';
 import { employeeBscReviewerPermissions } from '../../features/auth/permissions';
 import {
-  ADMINISTRATION_DESTINATIONS,
-  hasAnyPermission,
+  visibleAdministrationDestinations,
 } from '../../features/organization/administration-navigation';
 import { NotificationBell, NotificationCenterProvider } from '../../features/notifications';
 
@@ -115,8 +114,7 @@ export const MainLayout: React.FC<PropsWithChildren> = ({ children }) => {
     ...(canReport ? [{ href: '/reports/bsc', label: 'Báo cáo', icon: FileBarChartIcon }] : []),
     ...(canAccessMinutes ? [{ href: '/management/bsc-minutes', label: 'Biên bản', icon: FileTextIcon }] : []),
   ];
-  const administration: NavigationItem[] = ADMINISTRATION_DESTINATIONS
-    .filter((item) => hasAnyPermission(permissions, item.permissions))
+  const administration: NavigationItem[] = visibleAdministrationDestinations(permissions, user?.roles ?? [])
     .map((item) => ({ href: item.href, label: item.label, icon: navigationIcon(item.href) }));
   const currentLabel = location.pathname === '/notifications' ? 'Thông báo' : [...management, ...administration]
     .filter((item) => location.pathname === item.href || location.pathname.startsWith(`${item.href}/`))

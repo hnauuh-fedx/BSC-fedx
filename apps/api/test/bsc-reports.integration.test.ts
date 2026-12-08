@@ -7,6 +7,7 @@ import request from 'supertest';
 import ExcelJS from 'exceljs';
 import { createApp } from '../src/main';
 import { PrismaService } from '../src/database/prisma.service';
+import { backfillApprovedWorkGroups } from '../scripts/backfill-approved-bsc-work-groups';
 
 const prisma = new PrismaClient();
 const marker = `BSCREPORT_${Date.now()}_${randomUUID().replaceAll('-', '').slice(0, 8)}`.toUpperCase();
@@ -394,13 +395,16 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
         .send({ fullName: 'Sửa hồ sơ', workGroupId: null }).expect(400);
       await request(server).patch('/users/' + legacyEmployee.id).set(assignerAuth).send({ workGroupId: null }).expect(200);
       await request(server).post('/work-groups/' + adminGroup.id + '/archive').set(assignerAuth).expect(200);
-      const group = (await request(server).post('/work-groups').set(managerAuth)
+      const group = (await request(server).post('/work-groups').set(assignerAuth)
         .send({ departmentId: department.id, name: 'Sale' }).expect(201)).body;
-      for (const header of [directorAuth, assignerAuth, managerAuth]) {
-        const result = await request(server).get('/work-groups').query({ departmentId: department.id }).set(header).expect(200);
-        assert.deepEqual(result.body, [{ id: group.id, name: 'Sale' }]);
+      const result = await request(server).get('/work-groups').query({ departmentId: department.id }).set(assignerAuth).expect(200);
+      assert.deepEqual(result.body, [{ id: group.id, name: 'Sale' }]);
+      for (const header of [directorAuth, managerAuth, remoteAuth]) {
+        await request(server).get('/work-groups/departments').set(header).expect(403);
+        await request(server).post('/work-groups').set(header).send({ departmentId: department.id, name: 'Marketing' }).expect(403);
+        await request(server).patch('/work-groups/' + group.id).set(header).send({ name: 'Marketing' }).expect(403);
+        await request(server).post('/work-groups/' + group.id + '/archive').set(header).expect(403);
       }
-      await request(server).patch('/work-groups/' + group.id).set(remoteAuth).send({ name: 'Marketing' }).expect(404);
       await request(server).patch('/users/' + outsideEmployee.id).set(assignerAuth).send({ workGroupId: group.id }).expect(400);
       await request(server).patch('/users/' + employeeWithoutBsc.id).set(assignerAuth).send({ workGroupId: group.id }).expect(200);
 
@@ -412,10 +416,10 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       assert.equal(dashboard.body.notCreated, 1);
       const options = await request(server).get('/bsc-reports/options').query(filters).set(managerAuth).expect(200);
       assert.deepEqual(new Set(options.body.employees.map((item: { id: string }) => item.id)), new Set([employee.id, employeeWithoutBsc.id]));
-      await request(server).post('/work-groups/' + group.id + '/archive').set(directorAuth).expect(409);
+      await request(server).post('/work-groups/' + group.id + '/archive').set(assignerAuth).expect(409);
       await request(server).patch('/users/' + employeeWithoutBsc.id).set(assignerAuth).send({ workGroupId: null }).expect(200);
-      await request(server).patch('/work-groups/' + group.id).set(directorAuth).send({ name: 'Kinh doanh' }).expect(200);
-      await request(server).post('/work-groups/' + group.id + '/archive').set(directorAuth).expect(200);
+      await request(server).patch('/work-groups/' + group.id).set(assignerAuth).send({ name: 'Kinh doanh' }).expect(200);
+      await request(server).post('/work-groups/' + group.id + '/archive').set(assignerAuth).expect(200);
       const report = await request(server).get('/bsc-reports').query(filters).set(managerAuth).expect(200);
       assert.deepEqual(report.body.items.map((item: { employeeId: string; workGroupName: string }) => [item.employeeId, item.workGroupName]), [[employee.id, 'Sale']]);
     });
@@ -489,6 +493,60 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       await request(server).get('/bsc-reports').query({ quarter: 1 }).set(header).expect(400);
       await request(server).get('/bsc-reports/options').query({ ...filters, month: 4 }).set(header).expect(400);
       await request(server).get('/bsc-reports/export').query({ ...filters, cycleId: cycle.id }).set(header).expect(400);
+    });
+
+    await t.test('the approved work group backfill is scoped, audited and repeatable', async () => {
+      const adminRole = await prisma.roles.findUniqueOrThrow({ where: { code: 'ADMIN' } });
+      const operator = await makeUser('BACKFILL', adminRole.id, department.id, 'GLOBAL');
+      const targetCycle = await prisma.bsc_cycles.create({ data: {
+        code: marker + '_OCT', name: 'Tháng 10', cycle_type: 'MONTH', year: 2098, month: 10,
+        start_date: new Date('2098-10-01'), end_date: new Date('2098-10-31'), created_by: operator.id,
+      } });
+      const assigned = await prisma.work_groups.create({ data: { department_id: department.id, name: 'Kỹ thuật', name_key: 'kỹ thuật' } });
+      const otherAssignment = await prisma.work_groups.create({ data: { department_id: outsideDepartment.id, name: 'Sale', name_key: 'sale' } });
+      const capturedAt = new Date('2098-10-28');
+      const context = { plan: 'APPROVED', evaluation: 'APPROVED', score: 89, grade: 'B', cycleId: targetCycle.id };
+      const missing = await makeBsc('BACKFILL_MISSING', employee, manager, context);
+      const recorded = await makeBsc('BACKFILL_RECORDED', employee2, manager, context);
+      const unassigned = await makeBsc('BACKFILL_NO_GROUP', employee3, manager, context);
+      const draft = await makeBsc('BACKFILL_DRAFT', employeeWithoutBsc, manager, { ...context, evaluation: 'DRAFT' });
+      const foreign = await makeBsc('BACKFILL_FOREIGN', outsideEmployee, outsideManager, context);
+      await prisma.users.updateMany({ where: { id: { in: [employee.id, employee2.id, employeeWithoutBsc.id] } }, data: { work_group_id: assigned.id } });
+      await prisma.users.update({ where: { id: outsideEmployee.id }, data: { work_group_id: otherAssignment.id } });
+      await prisma.employee_bsc.update({ where: { id: missing.id }, data: { work_group_captured_at: capturedAt } });
+      await prisma.employee_bsc.update({ where: { id: recorded.id }, data: {
+        work_group_snapshot_id: assigned.id, work_group_snapshot_name: 'Tên nhóm tại kỳ cũ', work_group_captured_at: capturedAt,
+      } });
+
+      const scope = { cycleId: targetCycle.id, department: { id: department.id } };
+      const preview = await backfillApprovedWorkGroups(prisma, scope);
+      assert.deepEqual(preview.candidates.map(row => row.bscId), [missing.id]);
+      assert.equal(preview.stillUnclassified, 1);
+      assert.equal((await prisma.employee_bsc.findUniqueOrThrow({ where: { id: missing.id } })).work_group_snapshot_name, null);
+      await assert.rejects(backfillApprovedWorkGroups(prisma, scope, { actorId: employee.id, reason: 'Không đúng quyền' }));
+      const apply = { actorId: operator.id, reason: 'Danh sách nhóm tháng 10 đã xác nhận' };
+      assert.equal((await backfillApprovedWorkGroups(prisma, scope, apply)).updated, 1);
+      assert.equal((await backfillApprovedWorkGroups(prisma, scope, apply)).updated, 0);
+      const updated = await prisma.employee_bsc.findUniqueOrThrow({ where: { id: missing.id } });
+      assert.equal(updated.work_group_snapshot_name, 'Kỹ thuật');
+      assert.equal(updated.work_group_captured_at?.toISOString(), capturedAt.toISOString());
+      assert.equal(updated.final_score?.toString(), missing.final_score?.toString());
+      assert.equal(updated.final_grade, missing.final_grade);
+      assert.equal(updated.evaluation_status, missing.evaluation_status);
+      assert.equal(updated.evaluation_approved_at?.toISOString(), missing.evaluation_approved_at?.toISOString());
+      assert.equal((await prisma.employee_bsc.findUniqueOrThrow({ where: { id: recorded.id } })).work_group_snapshot_name, 'Tên nhóm tại kỳ cũ');
+      assert.equal(await prisma.employee_bsc.count({
+        where: { id: { in: [unassigned.id, draft.id, foreign.id] }, work_group_snapshot_name: null },
+      }), 3);
+      const audits = await prisma.audit_logs.findMany({
+        where: { entity_id: missing.id, user_id: operator.id, action: 'BSC_APPROVED_WORK_GROUP_BACKFILLED' },
+      });
+      assert.equal(audits.length, 1);
+      assert.equal((audits[0].new_data as { actorRole: string }).actorRole, 'ADMIN');
+      const report = await request(server).get('/bsc-reports').query({
+        cycleId: targetCycle.id, workGroupId: assigned.id, evaluationStatus: 'APPROVED',
+      }).set(auth(tokens.manager)).expect(200);
+      assert.equal(report.body.items.find((row: { id: string }) => row.id === missing.id).workGroupName, 'Kỹ thuật');
     });
 
     await t.test('ADMIN has no implicit report access', async () => {

@@ -89,14 +89,10 @@ export async function seedPermissions(client: Prisma.TransactionClient): Promise
     create: { code: 'work_group.manage', name: 'Quản lý danh mục nhóm công việc', module: 'work_group' },
     update: {},
   });
-  for (const code of ['MANAGER', 'DIRECTOR', 'ADMIN']) {
-    const roleId = roles.get(code)!.id;
-    const permissionId = workGroupManage.id;
-    await client.role_permissions.upsert({
-      where: { role_id_permission_id: { role_id: roleId, permission_id: permissionId } },
-      create: { role_id: roleId, permission_id: permissionId }, update: {},
-    });
-  }
+  await client.role_permissions.upsert({
+    where: { role_id_permission_id: { role_id: admin.id, permission_id: workGroupManage.id } },
+    create: { role_id: admin.id, permission_id: workGroupManage.id }, update: {},
+  });
   for (const permission of canonical) {
     await client.role_permissions.upsert({ where: { role_id_permission_id: { role_id: admin.id, permission_id: permission.id } }, create: { role_id: admin.id, permission_id: permission.id }, update: {} });
   }

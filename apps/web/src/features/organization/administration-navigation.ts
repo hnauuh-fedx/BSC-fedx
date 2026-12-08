@@ -1,9 +1,13 @@
+import type { AuthUser } from '../auth/types/auth.types';
+
+export const WORK_GROUPS_PATH = '/management/work-groups';
+
 export const ADMINISTRATION_DESTINATIONS = [
   {
     permissions: ['work_group.manage'],
     label: 'Nhóm công việc',
     description: 'Quản lý nhóm công việc theo phòng ban.',
-    href: '/management/work-groups',
+    href: WORK_GROUPS_PATH,
   },
   {
     permissions: ['user.view'],
@@ -62,3 +66,12 @@ export const ADMINISTRATION_PERMISSIONS: readonly string[] = [
 
 export const hasAnyPermission = (owned: readonly string[], required: readonly string[]): boolean =>
   required.some(permission => owned.includes(permission));
+
+export const hasWorkGroupManagementAccess = (permissions: readonly string[], roles: readonly AuthUser['roles'][number][]) =>
+  permissions.includes('work_group.manage') && roles.some(role => role.code === 'ADMIN' && role.scopeType === 'GLOBAL'
+    && role.permissions?.includes('work_group.manage'));
+
+export const visibleAdministrationDestinations = (permissions: readonly string[], roles: readonly AuthUser['roles'][number][]) =>
+  ADMINISTRATION_DESTINATIONS.filter(item => item.href === WORK_GROUPS_PATH
+    ? hasWorkGroupManagementAccess(permissions, roles)
+    : hasAnyPermission(permissions, item.permissions));

@@ -1,16 +1,17 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import type { AuthUser } from '../../auth/types/auth.types';
 import {
   ADMINISTRATION_CAPABILITIES,
-  ADMINISTRATION_DESTINATIONS,
   hasAnyPermission,
+  visibleAdministrationDestinations,
 } from '../administration-navigation';
 import { PageHeader } from '../management-ui';
 
-type Props = { permissions: string[] };
+type Props = { permissions: string[]; roles?: AuthUser['roles'] };
 
-export const AdministrationHome: React.FC<Props> = ({ permissions }) => {
-  const visibleDestinations = ADMINISTRATION_DESTINATIONS.filter(item => hasAnyPermission(permissions, item.permissions));
+export const AdministrationHome: React.FC<Props> = ({ permissions, roles = [] }) => {
+  const visibleDestinations = visibleAdministrationDestinations(permissions, roles);
   const visibleCapabilities = ADMINISTRATION_CAPABILITIES.filter(item => hasAnyPermission(permissions, item.permissions));
   return <main>
     <PageHeader title="Quản trị hệ thống" description="Các chức năng được hiển thị độc lập theo permission của tài khoản."/>

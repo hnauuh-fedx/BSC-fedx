@@ -10,5 +10,5 @@
     "incremental": false,
     "types": ["node"]
   },
-  "include": ["prisma/seed.ts", "src/common/username.ts"]
+  "include": ["prisma/seed.ts", "src/common/username.ts", "scripts/backfill-approved-bsc-work-groups.ts"]
 }

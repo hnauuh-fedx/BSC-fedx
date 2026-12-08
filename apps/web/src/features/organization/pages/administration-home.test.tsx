@@ -5,6 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { AdministrationHome } from './administration-home';
 
 describe('AdministrationHome', () => {
+  it('shows work group management only to a global admin with the permission', () => {
+    const permissions = ['work_group.manage'];
+    const { rerender } = render(<MemoryRouter><AdministrationHome permissions={permissions}
+      roles={[{ code: 'DIRECTOR', scopeType: 'GLOBAL', scopeId: null, permissions }]}/></MemoryRouter>);
+    expect(screen.queryByRole('link', { name: 'Nhóm công việc' })).not.toBeInTheDocument();
+    rerender(<MemoryRouter><AdministrationHome permissions={permissions}
+      roles={[{ code: 'ADMIN', scopeType: 'GLOBAL', scopeId: null, permissions }]}/></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Nhóm công việc' })).toHaveAttribute('href', '/management/work-groups');
+  });
+
   it('shows available administration destinations instead of an empty landing page', () => {
     render(<MemoryRouter><AdministrationHome permissions={['user.view', 'department.view', 'position.view', 'role.view', 'permission.view', 'bsc.period.view', 'bsc.template.view', 'audit.view']}/></MemoryRouter>);
     expect(screen.getByRole('heading', { name: 'Quản trị hệ thống' })).toBeVisible();

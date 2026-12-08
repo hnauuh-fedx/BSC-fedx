@@ -7,7 +7,7 @@ import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { AuthUser } from '../../common/types/auth-user.type';
 import { PrismaService } from '../../database/prisma.service';
 import { JwtAccessGuard } from '../auth/guards/jwt-access.guard';
-import { ASSIGN_WORK_GROUPS, MANAGE_WORK_GROUPS, workGroupDepartmentScope } from './work-group-access';
+import { assertWorkGroupManagement, ASSIGN_WORK_GROUPS, MANAGE_WORK_GROUPS, workGroupDepartmentScope } from './work-group-access';
 
 class WorkGroupQuery {
   @IsUUID() departmentId!: string;
@@ -28,8 +28,9 @@ export class WorkGroupsController {
 
   @Get('departments') @RequirePermissions(MANAGE_WORK_GROUPS)
   departments(@CurrentUser() actor: AuthUser) {
+    assertWorkGroupManagement(actor);
     return this.prisma.departments.findMany({
-      where: { AND: [{ status: 'ACTIVE' }, workGroupDepartmentScope(actor, MANAGE_WORK_GROUPS)] },
+      where: { status: 'ACTIVE' },
       select: { id: true, name: true },
       orderBy: { name: 'asc' },
     });
@@ -63,7 +64,8 @@ export class WorkGroupsController {
   }
 
   private async mutate(actor: AuthUser, departmentId: string | null, id: string | null, input: string | null) {
-    const scope = { AND: [{ status: 'ACTIVE' }, workGroupDepartmentScope(actor, MANAGE_WORK_GROUPS)] };
+    assertWorkGroupManagement(actor);
+    const scope = { status: 'ACTIVE' };
     const name = input?.normalize('NFC').trim().replace(/\s+/g, ' ');
     if (input !== null && !name) throw new BadRequestException('Tên nhóm công việc là bắt buộc.');
     const nameData = { name: name ?? '', name_key: name?.toLocaleLowerCase('vi') ?? '' };

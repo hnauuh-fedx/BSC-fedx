@@ -135,7 +135,7 @@ export const AppRouter: React.FC = () => (
 
 const AdministrationRoute: React.FC = () => {
   const { user } = useAuth();
-  return <AdministrationHome permissions={user?.permissions ?? []} />;
+  return <AdministrationHome permissions={user?.permissions ?? []} roles={user?.roles ?? []} />;
 };
 
 const ManagementOverviewRoute: React.FC = () => {
