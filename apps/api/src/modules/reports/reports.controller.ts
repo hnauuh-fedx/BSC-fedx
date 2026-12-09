@@ -20,6 +20,11 @@ export class BscReportsController {
   @Get('summary') @RequireAnyPermission(...BSC_REPORT_VIEW_PERMISSIONS)
   summary(@CurrentUser() actor: AuthUser, @Query() query: BscReportFilterDto) { return this.service.summary(actor, query); }
 
+  @Get('employee-results') @RequireAnyPermission(...BSC_REPORT_VIEW_PERMISSIONS)
+  employeeResults(@CurrentUser() actor: AuthUser, @Query() query: BscReportFilterDto) {
+    return this.service.employeeResults(actor, query);
+  }
+
   @Get('options') @RequireAnyPermission(...BSC_REPORT_VIEW_PERMISSIONS)
   options(@CurrentUser() actor: AuthUser, @Query() query: BscReportFilterDto) { return this.service.options(actor, query); }
 

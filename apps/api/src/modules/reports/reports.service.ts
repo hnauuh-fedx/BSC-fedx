@@ -45,6 +45,14 @@ type ReportRecord = Prisma.employee_bscGetPayload<{ select: typeof reportSelect 
 type AssignedScope = { self: boolean; global: boolean; departmentIds: string[] };
 type ReportAccess = { personal: boolean; management: boolean; global: boolean; departmentIds: string[]; exportScope: AssignedScope | null };
 
+function officialResult(record: Pick<ReportRecord, 'evaluation_status' | 'final_score' | 'final_grade'>) {
+  const approved = record.evaluation_status === 'APPROVED';
+  return {
+    officialScore: approved ? record.final_score?.toString() ?? null : null,
+    officialGrade: approved ? record.final_grade : null,
+  };
+}
+
 @Injectable()
 export class BscReportsService {
   constructor(private readonly prisma: PrismaService, private readonly scoring: BscScoringService) {}
@@ -62,6 +70,31 @@ export class BscReportsService {
   async summary(actor: AuthUser, query: BscReportFilterDto) {
     const access = await this.reportAccess(actor);
     return this.summaryWithAccess(actor, query, access);
+  }
+
+  async employeeResults(actor: AuthUser, query: BscReportFilterDto) {
+    if (query.viewScope === 'PERSONAL') {
+      throw new ForbiddenException({ code: 'AUTH_SCOPE_DENIED', message: 'Biểu đồ theo nhân viên áp dụng cho báo cáo đơn vị.' });
+    }
+    const access = await this.reportAccess(actor);
+    const where = await this.where(actor, { ...query, viewScope: 'MANAGEMENT' }, access);
+    const records = await this.prisma.employee_bsc.findMany({
+      where,
+      select: {
+        id: true, evaluation_status: true, final_score: true, final_grade: true,
+        users_employee_bsc_employee_idTousers: { select: { employee_code: true, full_name: true } },
+        bsc_cycles: { select: { name: true, year: true, month: true } },
+      },
+      orderBy: [{ bsc_cycles: { year: 'desc' } }, { bsc_cycles: { month: 'desc' } }, { id: 'asc' }],
+    });
+    return records.map(record => ({
+      id: record.id,
+      employeeName: record.users_employee_bsc_employee_idTousers.full_name,
+      employeeCode: record.users_employee_bsc_employee_idTousers.employee_code,
+      cycleName: record.bsc_cycles.name,
+      cycleYear: record.bsc_cycles.year,
+      ...officialResult(record),
+    }));
   }
 
   private async summaryWithAccess(actor: AuthUser, query: BscReportFilterDto, access: ReportAccess) {
@@ -386,7 +419,6 @@ export class BscReportsService {
     const byBsc = new Map(aggregates.map(row => [row.employee_bsc_id, row]));
     return records.map(record => {
       const item = byBsc.get(record.id);
-      const approved = record.evaluation_status === 'APPROVED';
       return {
         id: record.id, bscCode: record.bsc_code, employeeId: record.employee_id,
         employeeCode: record.users_employee_bsc_employee_idTousers.employee_code,
@@ -397,8 +429,7 @@ export class BscReportsService {
         cycleId: record.cycle_id, cycleCode: record.bsc_cycles.code, cycleName: record.bsc_cycles.name,
         planStatus: record.plan_status, evaluationStatus: record.evaluation_status,
         totalWeight: item?._sum.weight?.toString() ?? '0', kpiCount: item?._count._all ?? 0,
-        officialScore: approved ? record.final_score?.toString() ?? null : null,
-        officialGrade: approved ? record.final_grade : null,
+        ...officialResult(record),
         planApprovedAt: record.plan_approved_at, evaluationApprovedAt: record.evaluation_approved_at,
       };
     });

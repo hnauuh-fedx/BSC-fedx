@@ -204,6 +204,31 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       assert.equal(legacyView.body.items[0].employeeId, outsideEmployee.id);
     });
 
+    await t.test('employee charts use all scoped report rows and only expose official scores', async () => {
+      const header = auth(tokens.manager);
+      const filters = { viewScope: 'MANAGEMENT', cycleId: cycle.id };
+      const list = await request(server).get('/bsc-reports').query({ ...filters, limit: 1 }).set(header).expect(200);
+      const charts = await request(server).get('/bsc-reports/employee-results').query(filters).set(header).expect(200);
+      assert.equal(list.body.items.length, 1);
+      assert.equal(charts.body.length, list.body.total);
+      assert.ok(charts.body.length > 1);
+      assert.deepEqual(charts.body.find((item: { id: string }) => item.id === approved.id), {
+        id: approved.id, employeeName: employee.full_name, employeeCode: employee.employee_code,
+        cycleName: cycle.name, cycleYear: cycle.year, officialScore: '100', officialGrade: 'A',
+      });
+      const draftResult = charts.body.find((item: { employeeCode: string }) => item.employeeCode === employee2.employee_code);
+      assert.equal(draftResult.officialScore, null);
+      assert.equal(draftResult.officialGrade, null);
+      assert.ok(!charts.body.some((item: { employeeCode: string }) => item.employeeCode === outsideEmployee.employee_code));
+
+      const selected = await request(server).get('/bsc-reports/employee-results').query({
+        viewScope: 'MANAGEMENT', year: cycle.year, employeeId: employee.id,
+      }).set(header).expect(200);
+      assert.deepEqual(selected.body.map((item: { officialScore: string }) => item.officialScore).sort(), ['100', '90']);
+      await request(server).get('/bsc-reports/employee-results').set(auth(tokens.employee)).expect(403);
+      await request(server).get('/bsc-reports/employee-results').query({ departmentId: outsideDepartment.id }).set(header).expect(403);
+    });
+
     await t.test('management dashboard applies the same report filters', async () => {
       const filteredDashboard = await request(server)
         .get(`/bsc-reports/dashboard?cycleId=${cycle.id}&departmentId=${department.id}&employeeId=${employee.id}&planStatus=APPROVED&evaluationStatus=APPROVED&finalGrade=A&search=${marker}_EMPLOYEE`)

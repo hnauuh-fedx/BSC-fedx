@@ -18,6 +18,7 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination } from '..
 import { BscReportFilters, FilterSelect, ReportFilterValues } from '../components/bsc-report-filters';
 import { BscReportMetrics } from '../components/bsc-report-metrics';
 import { BscReportTable } from '../components/bsc-report-table';
+import { EmployeeResultsCharts } from '../components/employee-results-charts';
 import { reportsApi } from '../reports-api';
 import { downloadReportExcel } from '../report-download';
 import { ReportOptions, ReportRow, ReportSummary } from '../reports.types';
@@ -420,15 +421,12 @@ export const BscReportPage: React.FC = () => {
         </TabsList>
 
         <TabsContent value="overview" className="flex flex-col gap-6 pt-3">
-          {loading && !summary ? <LoadingState/> : summary && (
-            <>
-              <BscReportMetrics summary={summary} isManagement={isManagement}/>
-              <Suspense fallback={<ChartLoadingState/>}>
-                <LazyBscReportCharts summary={summary} isManagement={isManagement}
-                  onMonthSelect={reportPeriod.mode === 'cycle' ? undefined : selectTrendMonth}/>
-              </Suspense>
-            </>
-          )}
+          {loading && !summary ? <LoadingState/> : summary && <BscReportMetrics summary={summary} isManagement={isManagement}/>}
+          {isManagement && reportReady && tab === 'overview' && <EmployeeResultsCharts filters={filters}/>}
+          {summary && <Suspense fallback={<ChartLoadingState/>}>
+            <LazyBscReportCharts summary={summary} isManagement={isManagement}
+              onMonthSelect={reportPeriod.mode === 'cycle' ? undefined : selectTrendMonth}/>
+          </Suspense>}
         </TabsContent>
 
         <TabsContent value="list" className="flex flex-col gap-5 pt-3">

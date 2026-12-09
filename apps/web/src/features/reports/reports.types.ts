@@ -7,6 +7,9 @@ export type ReportRow = {
   planApprovedAt: string | null; evaluationApprovedAt: string | null;
 };
 export type ReportPage = { items: ReportRow[]; page: number; limit: number; total: number };
+export type EmployeeReportResult = Pick<ReportRow, 'id' | 'employeeName' | 'employeeCode' | 'cycleName' | 'officialScore' | 'officialGrade'> & {
+  cycleYear: number;
+};
 export type ReportOptions = {
   capabilities: {
     canViewPersonal: boolean;
