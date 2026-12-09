@@ -35,6 +35,8 @@ const yAxisWidth = 46;
 const axisWidth = chartMargin.left + yAxisWidth + chartMargin.right;
 const plotHeight = 226;
 
+const formatChartScore = (score: number) => formatReportScore(score).replace(/,00$/, '');
+
 function groupEmployeeResults(rows: EmployeeReportResult[]) {
   const employees = new Map<string, EmployeeGroup>();
   const periods = new Map<string, Period>();
@@ -102,13 +104,11 @@ function ResultColumn({ x, y, width, height, fill, period, valueLabel, row, labe
 const chartLabels = {
   score: {
     title: 'Điểm BSC theo nhân viên',
-    description: 'Điểm chính thức theo tháng của từng nhân viên.',
-    empty: 'Chưa có điểm đã duyệt trong phạm vi đang xem.',
+    description: 'Nhãn trên cột hiển thị điểm theo tháng. Chiều cao cột thể hiện xếp loại chính thức.',
   },
   grade: {
     title: 'Xếp loại BSC theo nhân viên',
-    description: 'Xếp loại chính thức theo tháng của từng nhân viên.',
-    empty: 'Chưa có xếp loại đã duyệt trong phạm vi đang xem.',
+    description: 'Nhãn trên cột hiển thị xếp loại theo tháng. Chiều cao cột thể hiện điểm chính thức.',
   },
 };
 
@@ -177,7 +177,7 @@ function EmployeeChartRow({ groups, title, slotWidth, labelHeight, domain, grade
         }}/>
       <YAxis type="number" tickLine={false} axisLine={false} width={yAxisWidth} domain={domain}
         ticks={gradeScale?.map((_, index) => index + 1)}
-        tickFormatter={gradeScale ? rank => gradeScale[rank - 1] ?? '' : undefined}/>
+        tickFormatter={gradeScale ? rank => gradeScale[rank - 1] ?? '' : formatChartScore}/>
       {domain[0] < 0 && <ReferenceLine y={0} stroke="var(--muted-foreground)"/>}
       {groups.slice(0, -1).map(({ columns: group }) => {
         const end = group[group.length - 1].id;
@@ -199,7 +199,7 @@ function EmployeeColumnChart({ metric, periods, employees, employeeLabels, grade
   employeeLabels: Map<string, string>;
   gradeScale: string[];
 }) {
-  const { title, description, empty } = chartLabels[metric];
+  const { title, description } = chartLabels[metric];
   const titleId = `employee-${metric}-chart-title`;
   const chartArea = useRef<HTMLDivElement>(null);
   const [availableWidth, setAvailableWidth] = useState(0);
@@ -214,29 +214,30 @@ function EmployeeColumnChart({ metric, periods, employees, employeeLabels, grade
     return () => observer.disconnect();
   }, []);
 
-  const isScore = metric === 'score';
+  const showsScoreLabel = metric === 'score';
+  const axisGrades = showsScoreLabel ? gradeScale : undefined;
   const gradeRanks = new Map(gradeScale.map((grade, index) => [grade, index + 1]));
   const periodsById = new Map(periods.map((period, index) => [period.id, { period, index }]));
   const groups: EmployeeColumns[] = employees.map(employee => {
     const columns = [...employee.results.values()].flatMap(row => {
       const cycle = periodsById.get(row.cycleId);
-      const value = isScore
-        ? row.officialScore === null ? undefined : Number(row.officialScore)
-        : gradeRanks.get(row.officialGrade ?? '');
-      if (!cycle || value === undefined) return [];
+      if (!cycle || row.officialScore === null || !row.officialGrade) return [];
+      const score = Number(row.officialScore);
+      const value = showsScoreLabel ? gradeRanks.get(row.officialGrade) : score;
+      if (!Number.isFinite(score) || value === undefined) return [];
       const { period, index } = cycle;
-      const valueLabel = isScore ? formatReportScore(value) : gradeScale[value - 1];
+      const valueLabel = showsScoreLabel ? formatChartScore(score) : row.officialGrade;
       return [{ id: row.id, row, period, value, valueLabel, fill: periodColors[index % periodColors.length], index }];
     }).sort((a, b) => a.index - b.index);
     return { label: employeeLabels.get(employee.id) ?? employee.name, columns };
   }).filter(group => group.columns.length > 0);
 
-  const domain: [number, number] = isScore ? [0, 1] : [0, gradeScale.length];
+  const domain: [number, number] = axisGrades ? [0, axisGrades.length] : [0, 1];
   let slotWidth = 84;
   for (const { columns } of groups) {
     for (const { value, valueLabel } of columns) {
       slotWidth = Math.max(slotWidth, valueLabel.length * 8 + 12);
-      if (isScore) {
+      if (!axisGrades) {
         domain[0] = Math.min(domain[0], value);
         domain[1] = Math.max(domain[1], value);
       }
@@ -258,10 +259,12 @@ function EmployeeColumnChart({ metric, periods, employees, employeeLabels, grade
       </CardHeader>
       <CardContent className="min-w-0">
         <div ref={chartArea} data-slot="employee-chart-rows" className="flex min-w-0 flex-col gap-2 overflow-x-auto">
-          {groups.length === 0 ? <EmptyState message={employees.length === 0 ? 'Không có hồ sơ BSC phù hợp.' : empty}/> : (
+          {groups.length === 0 ? <EmptyState message={employees.length === 0
+            ? 'Không có hồ sơ BSC phù hợp.'
+            : 'Chưa có hồ sơ đủ điểm và xếp loại để hiển thị.'}/> : (
             rows.map((row, index) => <EmployeeChartRow key={row[0].columns[0].id} groups={row}
               title={rows.length === 1 ? title : `${title} · Hàng ${index + 1}`}
-              slotWidth={slotWidth} labelHeight={labelHeight} domain={domain} gradeScale={isScore ? undefined : gradeScale}/>)
+              slotWidth={slotWidth} labelHeight={labelHeight} domain={domain} gradeScale={axisGrades}/>)
           )}
         </div>
       </CardContent>

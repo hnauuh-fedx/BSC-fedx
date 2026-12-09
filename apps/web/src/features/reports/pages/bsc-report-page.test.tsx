@@ -271,10 +271,12 @@ describe('BscReportPage desktop report', () => {
     expect(reportsApi.summary).toHaveBeenCalledTimes(1);
   });
 
-  it('centers names under compact result columns and labels periods and results before hover', async () => {
+  it('plots scores on the grade scale and grades on the score scale with compact score labels', async () => {
     const user = userEvent.setup();
     mockEmployeeChartWidth(720);
-    const first = { ...row, cycleYear: 2026, cycleMonth: 7, cycleStartDate: '2026-07-01T00:00:00.000Z' };
+    const first = {
+      ...row, cycleYear: 2026, cycleMonth: 7, cycleStartDate: '2026-07-01T00:00:00.000Z', officialScore: '105.50',
+    };
     const second = {
       ...first, id: 'bsc-2', employeeId: 'employee-2', employeeCode: 'NV002', employeeName: 'Trần Văn B',
       officialScore: '-20', officialGrade: 'D',
@@ -290,7 +292,7 @@ describe('BscReportPage desktop report', () => {
     };
     const last = {
       ...second, id: 'bsc-4', cycleId: 'cycle-4', cycleName: 'Tháng 10', cycleMonth: 10,
-      cycleStartDate: '2026-10-01T00:00:00.000Z', officialScore: '106', officialGrade: 'A++',
+      cycleStartDate: '2026-10-01T00:00:00.000Z', officialScore: '112.00', officialGrade: 'A++',
     };
     vi.mocked(reportsApi.options).mockResolvedValue({
       ...personalOptions,
@@ -330,11 +332,21 @@ describe('BscReportPage desktop report', () => {
       expect(Number(within(chart).getByText('Nguyễn Văn A').closest('text')?.getAttribute('x'))).toBeCloseTo(labelX(firstEmployee));
     }
 
-    expect(within(score).getByText('-20,00')).toBeVisible();
-    expect(within(score).getByText('0,00')).toBeVisible();
-    expect(within(score).getByText('106,00')).toBeVisible();
+    const scoreColumn = within(score).getByRole('link', { name: /NV002 · T10\/2026/ });
+    expect(within(scoreColumn).getByText('112')).toBeVisible();
+    expect(within(score).getByText('105,50')).toBeVisible();
+    expect(within(score).getByText('-20')).toBeVisible();
+    expect(within(score).getByText('0')).toBeVisible();
+    expect(within(score).queryByText('112,00')).not.toBeInTheDocument();
+    expect(within(score).getByText('A++')).toBeVisible();
+    expect(within(grade).getByText('112')).toBeVisible();
     expect(within(within(grade).getByRole('link', { name: /NV002 · T7\/2026/ })).getByText('D')).toBeVisible();
     expect(within(within(grade).getByRole('link', { name: /NV002 · T10\/2026/ })).getByText('A++')).toBeVisible();
+    const valueY = (column: HTMLElement) => column.querySelector('text:last-of-type')?.getAttribute('y');
+    expect(valueY(within(score).getByRole('link', { name: /NV002 · T7\/2026/ })))
+      .toBe(valueY(within(score).getByRole('link', { name: /NV002 · T8\/2026/ })));
+    expect(valueY(within(grade).getByRole('link', { name: /NV002 · T7\/2026/ })))
+      .not.toBe(valueY(within(grade).getByRole('link', { name: /NV002 · T8\/2026/ })));
 
     const focus = screen.getByRole('button', { name: 'Trần Văn B · NV002' });
     expect(screen.getByRole('button', { name: 'Nguyễn Văn A · NV001' })).toBeVisible();
@@ -382,8 +394,8 @@ describe('BscReportPage desktop report', () => {
       expect(chartRows.map(chartRow => within(chartRow).getAllByRole('link').length)).toEqual([3, 2]);
       expect(within(chart).getByText('Nguyễn Văn Giang')).toBeVisible();
     }
-    const firstScore = within(score).getByRole('link', { name: /NV1000/ });
-    const lastScore = within(score).getByRole('link', { name: /NV1004/ });
+    const firstScore = within(grade).getByRole('link', { name: /NV1000/ });
+    const lastScore = within(grade).getByRole('link', { name: /NV1004/ });
     const valueY = (column: HTMLElement) => column.querySelector('text:last-of-type')?.getAttribute('y');
     expect(valueY(firstScore)).toBe(valueY(lastScore));
   });
