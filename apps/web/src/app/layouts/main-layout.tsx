@@ -85,6 +85,14 @@ export const MainLayout: React.FC<PropsWithChildren> = ({ children }) => {
   const { user, logout } = useAuth();
   const location = useLocation();
   const [mobileNavigationOpen, setMobileNavigationOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!mobileNavigationOpen) return;
+    const mobileViewport = window.matchMedia('(max-width: 64rem)');
+    const closeOnDesktop = () => { if (!mobileViewport.matches) setMobileNavigationOpen(false); };
+    closeOnDesktop();
+    mobileViewport.addEventListener('change', closeOnDesktop);
+    return () => mobileViewport.removeEventListener('change', closeOnDesktop);
+  }, [mobileNavigationOpen]);
   const permissions = user?.permissions ?? [];
   const reviewerPermissions = employeeBscReviewerPermissions(user);
   const canReport = hasAnyWorkspacePermission(permissions, REPORT_PERMISSIONS);
@@ -156,7 +164,7 @@ export const MainLayout: React.FC<PropsWithChildren> = ({ children }) => {
         <div className="mobile-menu">
           <Sheet open={mobileNavigationOpen} onOpenChange={setMobileNavigationOpen}>
             <SheetTrigger asChild><Button variant="ghost" size="icon" aria-label="Mở điều hướng"><MenuIcon data-icon="inline-start" /></Button></SheetTrigger>
-            <SheetContent side="left" className="w-[min(22rem,88vw)] p-0">
+            <SheetContent side="left" className="gap-0 p-0 data-[side=left]:w-[min(22rem,88vw)]">
               <div className="mobile-navigation-header">
                 <img className="mobile-brand-logo" src={brandLogo} alt="" width={40} height={40}/>
                 <div>

@@ -92,7 +92,7 @@ const DetailPanel: React.FC<{ entry: AuditLogEntry; onClose: () => void }> = ({ 
       <strong>Chi tiết: {ACTION_LABELS[entry.action] ?? entry.action}</strong>
       <button onClick={onClose} aria-label="Đóng chi tiết" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2rem' }}>✕</button>
     </div>
-    <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '0.25rem 1rem', fontSize: '0.875rem' }}>
+    <dl className="text-sm">
       <dt>Thời gian</dt><dd>{formatDate(entry.createdAt)}</dd>
       <dt>Người thực hiện</dt><dd>{entry.actorName ?? '—'} {entry.actorEmail ? `(${entry.actorEmail})` : ''}</dd>
       <dt>Module</dt><dd>{MODULE_LABELS[entry.module] ?? entry.module}</dd>

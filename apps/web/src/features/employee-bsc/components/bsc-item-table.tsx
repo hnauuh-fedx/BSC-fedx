@@ -106,8 +106,8 @@ export const BscItemTable: React.FC<Props> = ({ bscId, goalGroups, items, scorin
         {canManage && <span className="text-muted-foreground">{weightMessage}</span>}
       </div>
     </div>
-    <div className="rounded-lg border">
-      <Table className="min-w-[1450px] border-collapse [&_td]:border-r [&_th]:border-r [&_tr>*:last-child]:border-r-0">
+    <div className="bsc-worksheet rounded-lg border">
+      <Table scrollLabel="Danh sách KPI và điểm" className="min-w-[1450px] border-collapse [&_td]:border-r [&_th]:border-r [&_tr>*:last-child]:border-r-0">
         <TableHeader>
           <TableRow>
             <TableHead className="w-12 text-center">STT</TableHead>

@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useId, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { SearchIcon, ShapesIcon } from 'lucide-react';
 import { useSystemConfirm } from '../../components/system-confirm-dialog';
@@ -54,8 +54,15 @@ export const FormField: React.FC<React.PropsWithChildren<{ label: string; error?
 
 type DialogProps = React.PropsWithChildren<{ open: boolean; title: string; description: string; onClose: () => void; returnFocusRef?: React.RefObject<HTMLElement | null>; busy?: boolean }>;
 export const AccessibleDialog: React.FC<DialogProps> = ({ open, title, description, onClose, returnFocusRef, busy = false, children }) => {
-  const close = () => { if (busy) return; flushSync(onClose); returnFocusRef?.current?.focus(); };
-  return <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) close(); }}><DialogContent showCloseButton={false} className="max-h-[calc(100vh-2rem)] overflow-y-auto" onCloseAutoFocus={event => event.preventDefault()} onEscapeKeyDown={event => { event.preventDefault(); close(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const close = () => {
+    if (busy) return;
+    flushSync(onClose);
+    (returnFocusRef?.current ?? previousFocus.current)?.focus();
+  };
+  return <Dialog open={open} onOpenChange={nextOpen => { if (!nextOpen) close(); }}><DialogContent showCloseButton={false}
+    onOpenAutoFocus={() => { previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
+    onCloseAutoFocus={event => event.preventDefault()} onEscapeKeyDown={event => { event.preventDefault(); close(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
     <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
     <div className="dialog-content">{children}</div>
   </DialogContent></Dialog>;

@@ -213,7 +213,7 @@ export const RoleDetailPage: React.FC = () => {
 
       <section aria-labelledby="role-info-heading">
         <h2 id="role-info-heading">Thông tin vai trò</h2>
-        <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '0.25rem 1rem' }}>
+        <dl>
           <dt>Mã</dt><dd><code>{role.code}</code></dd>
           <dt>Cấp độ</dt><dd>{role.hierarchyLevel}</dd>
           <dt>Loại</dt><dd>{role.isSystem ? 'Hệ thống (không xóa được)' : 'Tùy chỉnh'}</dd>
@@ -236,7 +236,7 @@ export const RoleDetailPage: React.FC = () => {
                 <legend style={{ fontWeight: 600, padding: '0 0.5rem' }}>
                   {getModuleLabel(group.module)}
                 </legend>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '0.5rem', marginTop: '0.5rem' }}>
+                <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-2">
                   {group.permissions.map((perm) => (
                     <label
                       key={perm.id}
@@ -268,7 +268,7 @@ export const RoleDetailPage: React.FC = () => {
         )}
       </section>
 
-      <div style={{ display: 'flex', gap: '0.75rem', paddingTop: '1rem' }}>
+      <div className="flex flex-wrap gap-3 pt-4">
         <Button
           id="save-role-permissions-bottom"
           onClick={() => void save()}
