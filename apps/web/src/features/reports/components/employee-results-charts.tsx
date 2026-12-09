@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Rectangle, ReferenceLine, Text, XAxis, YAxis, type BarShapeProps } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ChartContainer, type ChartConfig } from '@/components/ui/chart';
+import { ChartContainer } from '@/components/ui/chart';
 import { EmptyState, ErrorState, LoadingState } from '../../organization/management-ui';
 import { formatReportScore } from '../report-format';
 import { reportsApi } from '../reports-api';
@@ -21,7 +21,6 @@ type Period = {
   disambiguator?: string;
   monthIndex: number;
   startDate: string;
-  monthly: boolean;
 };
 type EmployeeGroup = {
   id: string;
@@ -31,6 +30,10 @@ type EmployeeGroup = {
 };
 
 const periodColors = [1, 3, 2, 4].map(index => `var(--chart-${index})`);
+const chartMargin = { right: 10, bottom: 6, left: 4 };
+const yAxisWidth = 46;
+const axisWidth = chartMargin.left + yAxisWidth + chartMargin.right;
+const plotHeight = 226;
 
 function groupEmployeeResults(rows: EmployeeReportResult[]) {
   const employees = new Map<string, EmployeeGroup>();
@@ -52,7 +55,6 @@ function groupEmployeeResults(rows: EmployeeReportResult[]) {
         label: row.cycleMonth === null ? title : `T${month}/${yearText}`,
         monthIndex: row.cycleYear * 12 + month - 1,
         startDate: row.cycleStartDate,
-        monthly: row.cycleMonth !== null,
       });
     }
   }
@@ -61,44 +63,38 @@ function groupEmployeeResults(rows: EmployeeReportResult[]) {
     a.monthIndex - b.monthIndex || a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id));
   const labelCounts = new Map<string, number>();
   for (const { label } of sortedPeriods) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
-  const timeline: Period[] = [];
-  for (const period of sortedPeriods) {
-    const previous = timeline[timeline.length - 1];
-    if (previous?.monthly && period.monthly) {
-      for (let index = previous.monthIndex + 1; index < period.monthIndex; index++) {
-        timeline.push({
-          id: `month-${index}`, label: `T${index % 12 + 1}/${Math.floor(index / 12)}`,
-          monthIndex: index, startDate: '', monthly: true,
-        });
-      }
-    }
-    timeline.push((labelCounts.get(period.label) ?? 0) > 1
-      ? { ...period, disambiguator: period.code }
-      : period);
-  }
-
   return {
-    periods: timeline,
+    periods: sortedPeriods.map(period => (labelCounts.get(period.label) ?? 0) > 1
+      ? { ...period, disambiguator: period.code }
+      : period),
     employees: [...employees.values()].sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.code.localeCompare(b.code)),
   };
 }
 
-function ResultColumn({ x, y, width, height, fill, period, valueLabel, row }: Pick<BarShapeProps, 'x' | 'y' | 'width' | 'height' | 'fill'> & {
+function periodLabelLines(label: string, width: number) {
+  return Math.ceil(label.length * 9 / width);
+}
+
+function ResultColumn({ x, y, width, height, fill, period, valueLabel, row, labelWidth }: Pick<BarShapeProps, 'x' | 'y' | 'width' | 'height' | 'fill'> & {
   period: Period;
   valueLabel: string;
   row: EmployeeReportResult;
+  labelWidth: number;
 }) {
   const center = x + width / 2;
   const top = Math.min(y, y + height);
   const periodLabel = period.disambiguator ? `${period.label} · ${period.disambiguator}` : period.label;
+  const codeLines = periodLabelLines(period.disambiguator ?? '', labelWidth);
   return <Link to={`/employee-bsc/${row.id}`} className="group/column"
     aria-label={`Xem BSC của ${row.employeeName} · ${row.employeeCode} · ${periodLabel} · ${valueLabel}`}>
     <Rectangle x={x} y={y} width={width} height={height} fill={fill} radius={3}
       className="group-hover/column:stroke-foreground group-focus-visible/column:stroke-foreground"/>
-    <text x={center} y={top - (period.disambiguator ? 35 : 21)} textAnchor="middle"
-      className="fill-muted-foreground text-[11px]">{period.label}</text>
-    {period.disambiguator && <text x={center} y={top - 21} textAnchor="middle"
-      className="fill-muted-foreground text-[11px]">{period.disambiguator}</text>}
+    <Text x={center} y={top - 21 - codeLines * 14} width={labelWidth} verticalAnchor="end" textAnchor="middle"
+      breakAll={periodLabelLines(period.label, labelWidth) > 1} className="fill-muted-foreground text-[11px]">
+      {period.label}
+    </Text>
+    {period.disambiguator && <Text x={center} y={top - 21} width={labelWidth} verticalAnchor="end" textAnchor="middle"
+      breakAll={codeLines > 1} className="fill-muted-foreground text-[11px]">{period.disambiguator}</Text>}
     <text x={center} y={top - 6} textAnchor="middle" className="fill-foreground text-xs font-semibold tabular-nums">{valueLabel}</text>
   </Link>;
 }
@@ -106,47 +102,153 @@ function ResultColumn({ x, y, width, height, fill, period, valueLabel, row }: Pi
 const chartLabels = {
   score: {
     title: 'Điểm BSC theo nhân viên',
-    description: 'Điểm chính thức theo tháng. Các kỳ thiếu kết quả để trống.',
+    description: 'Điểm chính thức theo tháng của từng nhân viên.',
     empty: 'Chưa có điểm đã duyệt trong phạm vi đang xem.',
   },
   grade: {
     title: 'Xếp loại BSC theo nhân viên',
-    description: 'Xếp loại chính thức theo tháng. Các kỳ thiếu kết quả để trống.',
+    description: 'Xếp loại chính thức theo tháng của từng nhân viên.',
     empty: 'Chưa có xếp loại đã duyệt trong phạm vi đang xem.',
   },
 };
 
-function EmployeeColumnChart({ metric, periods, periodWidth, employees, employeeLabels, gradeScale }: {
+type Result = {
+  id: string;
+  row: EmployeeReportResult;
+  period: Period;
+  value: number;
+  valueLabel: string;
+  fill: string;
+};
+type EmployeeColumns = { label: string; columns: Result[] };
+
+function wrapEmployeeColumns(employees: EmployeeColumns[], capacity: number) {
+  const rows: EmployeeColumns[][] = [];
+  let spaceLeft = 0;
+  for (const employee of employees) {
+    for (let start = 0; start < employee.columns.length; start += capacity) {
+      const columns = employee.columns.slice(start, start + capacity);
+      if (spaceLeft < columns.length) {
+        rows.push([]);
+        spaceLeft = capacity;
+      }
+      rows[rows.length - 1].push({ label: employee.label, columns });
+      spaceLeft -= columns.length;
+    }
+  }
+  return rows;
+}
+
+function EmployeeChartRow({ groups, title, slotWidth, labelHeight, domain, gradeScale }: {
+  groups: EmployeeColumns[];
+  title: string;
+  slotWidth: number;
+  labelHeight: number;
+  domain: [number, number];
+  gradeScale?: string[];
+}) {
+  const columns = groups.flatMap(group => group.columns);
+  const labels = new Map<string, { text: string; width: number; offset: number }>();
+  let axisHeight = 48;
+  for (const { label, columns: group } of groups) {
+    const middle = (group.length - 1) / 2;
+    const labelWidth = Math.min(group.length * slotWidth - 12, 176);
+    labels.set(group[Math.floor(middle)].id, {
+      text: label, width: labelWidth, offset: (middle - Math.floor(middle)) * slotWidth,
+    });
+    axisHeight = Math.max(axisHeight, Math.ceil(label.length * 8 / labelWidth) * 16 + 24);
+  }
+
+  const width = columns.length * slotWidth + axisWidth;
+  const height = plotHeight + axisHeight + labelHeight + chartMargin.bottom;
+  return <ChartContainer config={{}} style={{ width, height }} initialDimension={{ width, height }}>
+    <BarChart accessibilityLayer title={title} data={columns} margin={{ ...chartMargin, top: labelHeight }}>
+      <CartesianGrid vertical={false}/>
+      <XAxis dataKey="id" interval={0} height={axisHeight} tickLine={false} axisLine={false} tickMargin={9}
+        tick={({ x, y, payload }) => {
+          const label = labels.get(payload.value);
+          if (!label) return null;
+          return <Text x={Number(x) + label.offset} y={y} width={label.width}
+            breakAll={label.text.split(' ').some(word => word.length * 8 > label.width)}
+            aria-label={label.text}
+            textAnchor="middle" verticalAnchor="start" className="fill-foreground text-xs font-medium">
+            {label.text}
+          </Text>;
+        }}/>
+      <YAxis type="number" tickLine={false} axisLine={false} width={yAxisWidth} domain={domain}
+        ticks={gradeScale?.map((_, index) => index + 1)}
+        tickFormatter={gradeScale ? rank => gradeScale[rank - 1] ?? '' : undefined}/>
+      {domain[0] < 0 && <ReferenceLine y={0} stroke="var(--muted-foreground)"/>}
+      {groups.slice(0, -1).map(({ columns: group }) => {
+        const end = group[group.length - 1].id;
+        return <ReferenceLine key={end} x={end} position="end" stroke="var(--border)" strokeDasharray="2 3"/>;
+      })}
+      <Bar dataKey="value" barSize={40} minPointSize={gradeScale ? 0 : 2} isAnimationActive={false}
+        shape={shape => {
+          const { row, period, valueLabel, fill }: Result = shape.payload;
+          return <ResultColumn {...shape} row={row} period={period} valueLabel={valueLabel} fill={fill} labelWidth={slotWidth - 12}/>;
+        }}/>
+    </BarChart>
+  </ChartContainer>;
+}
+
+function EmployeeColumnChart({ metric, periods, employees, employeeLabels, gradeScale }: {
   metric: Metric;
   periods: Period[];
-  periodWidth: number;
   employees: EmployeeGroup[];
   employeeLabels: Map<string, string>;
   gradeScale: string[];
 }) {
   const { title, description, empty } = chartLabels[metric];
   const titleId = `employee-${metric}-chart-title`;
+  const chartArea = useRef<HTMLDivElement>(null);
+  const [availableWidth, setAvailableWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const element = chartArea.current;
+    if (!element) return;
+    const measure = () => setAvailableWidth(Math.floor(element.getBoundingClientRect().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const isScore = metric === 'score';
   const gradeRanks = new Map(gradeScale.map((grade, index) => [grade, index + 1]));
-  const metricValue = (row: EmployeeReportResult | undefined) => {
-    if (metric === 'score') return row?.officialScore == null ? null : Number(row.officialScore);
-    return row?.officialGrade == null ? null : gradeRanks.get(row.officialGrade) ?? null;
-  };
-  const hasResults = employees.some(employee => [...employee.results.values()].some(row => metricValue(row) !== null));
-  const showZero = metric === 'score' && employees.some(employee =>
-    [...employee.results.values()].some(row => row.officialScore !== null && Number(row.officialScore) < 0));
-  const barWidth = 42;
-  const groupWidth = Math.max(152, periods.length * periodWidth + 24);
-  const chartWidth = employees.length * groupWidth + 60;
-  const nameWidth = 136;
-  const clusterWidth = (periods.length - 1) * periodWidth + barWidth;
-  const nameOffset = Math.max(0, (clusterWidth - nameWidth) / 2);
-  const axisHeight = employees.reduce((height, employee) => {
-    const label = employeeLabels.get(employee.id) ?? employee.name;
-    return Math.max(height, Math.ceil(label.length * 8 / nameWidth) * 16 + 24);
-  }, 56);
-  const config: ChartConfig = Object.fromEntries(periods.map((period, index) => [
-    `period-${index}`, { label: period.label, color: periodColors[index % periodColors.length] },
-  ]));
+  const periodsById = new Map(periods.map((period, index) => [period.id, { period, index }]));
+  const groups: EmployeeColumns[] = employees.map(employee => {
+    const columns = [...employee.results.values()].flatMap(row => {
+      const cycle = periodsById.get(row.cycleId);
+      const value = isScore
+        ? row.officialScore === null ? undefined : Number(row.officialScore)
+        : gradeRanks.get(row.officialGrade ?? '');
+      if (!cycle || value === undefined) return [];
+      const { period, index } = cycle;
+      const valueLabel = isScore ? formatReportScore(value) : gradeScale[value - 1];
+      return [{ id: row.id, row, period, value, valueLabel, fill: periodColors[index % periodColors.length], index }];
+    }).sort((a, b) => a.index - b.index);
+    return { label: employeeLabels.get(employee.id) ?? employee.name, columns };
+  }).filter(group => group.columns.length > 0);
+
+  const domain: [number, number] = isScore ? [0, 1] : [0, gradeScale.length];
+  let slotWidth = 84;
+  for (const { columns } of groups) {
+    for (const { value, valueLabel } of columns) {
+      slotWidth = Math.max(slotWidth, valueLabel.length * 8 + 12);
+      if (isScore) {
+        domain[0] = Math.min(domain[0], value);
+        domain[1] = Math.max(domain[1], value);
+      }
+    }
+  }
+  const labelHeight = groups.reduce((height, { columns }) => columns.reduce((maximum, { period }) => {
+    const labelWidth = slotWidth - 12;
+    const lines = periodLabelLines(period.label, labelWidth) + periodLabelLines(period.disambiguator ?? '', labelWidth);
+    return Math.max(maximum, lines * 14 + 21);
+  }, height), 44);
+  const capacity = Math.max(1, Math.floor((availableWidth - axisWidth) / slotWidth));
+  const rows = availableWidth > 0 ? wrapEmployeeColumns(groups, capacity) : [];
 
   return <section aria-labelledby={titleId} className="min-w-0">
     <Card>
@@ -155,45 +257,13 @@ function EmployeeColumnChart({ metric, periods, periodWidth, employees, employee
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent className="min-w-0">
-        {!hasResults ? <EmptyState message={employees.length === 0 ? 'Không có hồ sơ BSC phù hợp.' : empty}/> : (
-          <div className="overflow-x-auto">
-            <ChartContainer config={config} className="w-full" style={{ minWidth: chartWidth, height: 300 + axisHeight }}>
-              <BarChart accessibilityLayer title={title} data={employees} barGap={periodWidth - barWidth}
-                margin={{ top: 44, right: 10, bottom: 4, left: 4 }}>
-                <CartesianGrid vertical={false}/>
-                <XAxis dataKey="id" interval={0} height={axisHeight} tickLine={false} axisLine={false} tickMargin={10}
-                  tick={({ x, y, payload }) => {
-                    const label = employeeLabels.get(payload.value) ?? '';
-                    return <Text x={Number(x) - nameOffset} y={y} width={nameWidth}
-                      breakAll={label.split(' ').some(word => word.length * 8 > nameWidth)}
-                      textAnchor="middle" verticalAnchor="start" className="fill-foreground text-xs font-medium">
-                      {label}
-                    </Text>;
-                  }}/>
-                <YAxis type="number" tickLine={false} axisLine={false} width={46}
-                  domain={metric === 'score'
-                    ? [(minimum: number) => Math.min(0, minimum), (maximum: number) => Math.max(1, maximum)]
-                    : [0, gradeScale.length]}
-                  ticks={metric === 'grade' ? gradeScale.map((_, index) => index + 1) : undefined}
-                  tickFormatter={metric === 'grade' ? rank => gradeScale[rank - 1] ?? '' : undefined}/>
-                {showZero && <ReferenceLine y={0} stroke="var(--muted-foreground)"/>}
-                {periods.map((period, index) => (
-                  <Bar key={period.id} name={period.label} barSize={barWidth} fill={`var(--color-period-${index})`}
-                    dataKey={(employee: EmployeeGroup) => metricValue(employee.results.get(period.id))}
-                    minPointSize={metric === 'score' ? 2 : 0} isAnimationActive={false}
-                    shape={shape => {
-                      const employee: EmployeeGroup = shape.payload;
-                      const row = employee.results.get(period.id);
-                      const value = metricValue(row);
-                      if (!row || value === null) return null;
-                      const valueLabel = metric === 'score' ? formatReportScore(value) : gradeScale[value - 1];
-                      return <ResultColumn {...shape} row={row} period={period} valueLabel={valueLabel}/>;
-                    }}/>
-                ))}
-              </BarChart>
-            </ChartContainer>
-          </div>
-        )}
+        <div ref={chartArea} data-slot="employee-chart-rows" className="flex min-w-0 flex-col gap-2 overflow-x-auto">
+          {groups.length === 0 ? <EmptyState message={employees.length === 0 ? 'Không có hồ sơ BSC phù hợp.' : empty}/> : (
+            rows.map((row, index) => <EmployeeChartRow key={row[0].columns[0].id} groups={row}
+              title={rows.length === 1 ? title : `${title} · Hàng ${index + 1}`}
+              slotWidth={slotWidth} labelHeight={labelHeight} domain={domain} gradeScale={isScore ? undefined : gradeScale}/>)
+          )}
+        </div>
       </CardContent>
     </Card>
   </section>;
@@ -211,9 +281,6 @@ function EmployeeResults({ rows, gradeOptions }: { rows: EmployeeReportResult[];
   const recordedGrades = new Set(rows.map(row => row.officialGrade));
   const gradeScale = gradeOptions.filter(grade => grade.assignable || recordedGrades.has(grade.value))
     .map(grade => grade.value);
-  const scoreWidth = rows.reduce((width, row) => Math.max(width, formatReportScore(row.officialScore).length * 8 + 16), 92);
-  const periodWidth = periods.reduce((width, period) =>
-    Math.max(width, period.label.length * 7 + 16, (period.disambiguator?.length ?? 0) * 7 + 16), scoreWidth);
 
   return <div className="flex min-w-0 flex-col gap-5">
     {employees.length > 1 && <Card>
@@ -233,9 +300,9 @@ function EmployeeResults({ rows, gradeOptions }: { rows: EmployeeReportResult[];
         </Button>)}
       </CardContent>
     </Card>}
-    <EmployeeColumnChart metric="score" periods={periods} periodWidth={periodWidth}
+    <EmployeeColumnChart metric="score" periods={periods}
       employees={displayed} employeeLabels={employeeLabels} gradeScale={gradeScale}/>
-    <EmployeeColumnChart metric="grade" periods={periods} periodWidth={periodWidth}
+    <EmployeeColumnChart metric="grade" periods={periods}
       employees={displayed} employeeLabels={employeeLabels} gradeScale={gradeScale}/>
   </div>;
 }
