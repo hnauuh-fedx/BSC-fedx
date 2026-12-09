@@ -1,117 +1,205 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { XIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Badge } from '@/components/ui/badge';
+import { CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from 'recharts';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart';
+import { cn } from '@/lib/utils';
 import { EmptyState, ErrorState, LoadingState } from '../../organization/management-ui';
 import { formatReportScore } from '../report-format';
 import { reportsApi } from '../reports-api';
-import type { EmployeeReportResult } from '../reports.types';
+import type { EmployeeReportResult, ReportOptions } from '../reports.types';
 
 type Filters = Parameters<typeof reportsApi.employeeResults>[0];
 type Response = { filters: Filters; attempt: number } & (
   { rows: EmployeeReportResult[] } | { error: string }
 );
-const gradeOrder = ['A++', 'A+', 'A', 'B', 'C', 'D'];
+type Metric = 'score' | 'grade';
+type Period = {
+  id: string;
+  code?: string;
+  label: string;
+  title: string;
+  monthIndex: number;
+  startDate: string;
+  monthly: boolean;
+  results: Map<string, EmployeeReportResult>;
+};
+type Employee = { id: string; name: string; code: string; color: string; dash?: string };
 
-function EmployeeLabel({ row }: { row: EmployeeReportResult }) {
-  const cycleYear = String(row.cycleYear);
-  const cycle = row.cycleName.includes(cycleYear) ? row.cycleName : `${row.cycleName}/${cycleYear}`;
-  return <div className="min-w-0">
-    <Link to={`/employee-bsc/${row.id}`} aria-label={`Xem BSC của ${row.employeeName} · ${row.employeeCode} · ${cycle}`}
-      className="break-words font-medium hover:underline">
-      {row.employeeName}
-    </Link>
-    <p className="text-xs text-muted-foreground">{row.employeeCode} · {cycle}</p>
+const seriesColors = [1, 3, 2, 4, 5].map(index => `var(--chart-${index})`);
+const seriesDashes = [undefined, '6 3', '2 3', '9 3 2 3'];
+
+function makeTimeline(rows: EmployeeReportResult[]) {
+  const employees = new Map<string, { id: string; name: string; code: string }>();
+  const periods = new Map<string, Period>();
+  for (const row of rows) {
+    employees.set(row.employeeId, { id: row.employeeId, name: row.employeeName, code: row.employeeCode });
+    let period = periods.get(row.cycleId);
+    if (!period) {
+      const month = row.cycleMonth ?? new Date(row.cycleStartDate).getUTCMonth() + 1;
+      const yearText = String(row.cycleYear);
+      const title = row.cycleName.includes(yearText) ? row.cycleName : `${row.cycleName}/${yearText}`;
+      period = {
+        id: row.cycleId,
+        code: row.cycleCode,
+        label: row.cycleMonth === null ? title : `T${month}/${yearText}`,
+        title,
+        monthIndex: row.cycleYear * 12 + month - 1,
+        startDate: row.cycleStartDate,
+        monthly: row.cycleMonth !== null,
+        results: new Map(),
+      };
+      periods.set(period.id, period);
+    }
+    period.results.set(row.employeeId, row);
+  }
+
+  const sortedPeriods = [...periods.values()].sort((a, b) =>
+    a.monthIndex - b.monthIndex || a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id));
+  const labelCounts = new Map<string, number>();
+  for (const { label } of sortedPeriods) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  const timeline: Period[] = [];
+  for (const period of sortedPeriods) {
+    const previous = timeline[timeline.length - 1];
+    if (previous?.monthly && period.monthly) {
+      for (let index = previous.monthIndex + 1; index < period.monthIndex; index++) {
+        const month = index % 12 + 1;
+        const year = Math.floor(index / 12);
+        timeline.push({
+          id: `month-${index}`, label: `T${month}/${year}`, title: `Tháng ${month}/${year}`,
+          monthIndex: index, startDate: '', monthly: true, results: new Map(),
+        });
+      }
+    }
+    timeline.push((labelCounts.get(period.label) ?? 0) > 1 ? {
+      ...period, label: `${period.label} · ${period.code}`, title: `${period.title} · ${period.code}`,
+    } : period);
+  }
+
+  const series = [...employees.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.code.localeCompare(b.code))
+    .map((employee, index) => ({
+      ...employee, color: seriesColors[index % seriesColors.length],
+      dash: seriesDashes[index % seriesDashes.length],
+    }));
+  return { timeline, series };
+}
+
+function PeriodTooltip({ period, employees, onClose }: { period?: Period; employees: Employee[]; onClose?: () => void }) {
+  if (!period) return null;
+  const entries = employees.flatMap(employee => {
+    const row = period.results.get(employee.id);
+    return row ? [{ employee, row }] : [];
+  });
+  return <div role="status" aria-live="polite" onClick={event => event.stopPropagation()}
+    className="flex min-w-52 max-w-[min(20rem,85vw)] flex-col gap-2 rounded-lg border bg-background p-3 shadow-md">
+    <div className="flex items-center justify-between gap-2">
+      <p className="font-medium">{period.title}</p>
+      {onClose && <Button type="button" variant="ghost" size="icon-xs" aria-label="Đóng chi tiết kỳ" onClick={onClose}>
+        <XIcon/>
+      </Button>}
+    </div>
+    {entries.length === 0 ? <p className="text-muted-foreground">Không có BSC phù hợp trong kỳ này.</p> : (
+      <ul className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+        {entries.map(({ employee, row }) => <li key={row.id} className="flex items-start gap-2">
+          <span aria-hidden="true" className="mt-1 size-2 shrink-0 rounded-full" style={{ backgroundColor: employee.color }}/>
+          <div className="flex flex-col gap-0.5">
+            {onClose ? (
+              <Link to={`/employee-bsc/${row.id}`} className="font-medium hover:underline"
+                aria-label={`Xem BSC của ${employee.name} · ${employee.code} · ${period.title}`}>
+                {employee.name} · {employee.code}
+              </Link>
+            ) : <span className="font-medium">{employee.name} · {employee.code}</span>}
+            <span className="text-muted-foreground">
+              {row.officialScore === null ? 'Chưa có điểm' : `Điểm ${formatReportScore(row.officialScore)}`}
+              {' · '}{row.officialGrade === null ? 'Chưa xếp loại' : `Xếp loại ${row.officialGrade}`}
+            </span>
+          </div>
+        </li>)}
+      </ul>
+    )}
   </div>;
 }
 
-function ScoreChart({ rows }: { rows: EmployeeReportResult[] }) {
-  let lowest = 0;
-  let highest = 100;
-  for (const row of rows) {
-    const score = Number(row.officialScore);
-    lowest = Math.min(lowest, score);
-    highest = Math.max(highest, score);
-  }
-  const minimum = Math.floor(lowest / 10) * 10;
-  const maximum = Math.ceil(highest / 10) * 10;
-  const positionOf = (score: number) => (score - minimum) / (maximum - minimum) * 100;
-  const zero = positionOf(0);
-  return <section aria-labelledby="employee-score-chart-title">
-    <Card>
-      <CardHeader>
-        <CardTitle><h2 id="employee-score-chart-title">Điểm BSC theo nhân viên</h2></CardTitle>
-        <CardDescription>Điểm chính thức của từng hồ sơ đã duyệt đánh giá.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {rows.length === 0 ? <EmptyState message="Không có hồ sơ BSC phù hợp."/> : (
-          <>
-            <div aria-hidden="true" className="mb-2 grid grid-cols-[1fr_auto] gap-x-4 text-xs text-muted-foreground sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]">
-              <span>Nhân viên</span>
-              <span className="hidden justify-between sm:flex"><span>{minimum}</span><span>{maximum}</span></span>
-              <span className="text-right">Điểm</span>
-            </div>
-            <ul aria-label="Điểm từng nhân viên" className="max-h-[32rem] divide-y overflow-y-auto">
-              {rows.map(row => {
-                const point = row.officialScore === null ? null : positionOf(Number(row.officialScore));
-                return <li key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]">
-                  <EmployeeLabel row={row}/>
-                  <div aria-hidden="true" className="relative order-last col-span-2 h-2 rounded-full bg-muted sm:order-none sm:col-span-1">
-                    {point !== null && <div className="absolute inset-y-0 rounded-full bg-chart-1"
-                      style={{ left: `${Math.min(zero, point)}%`, width: `${Math.abs(point - zero)}%` }}/>}
-                    {minimum < 0 && <div className="absolute inset-y-0 w-px bg-muted-foreground" style={{ left: `${zero}%` }}/>}
-                  </div>
-                  <span className="text-right text-sm tabular-nums">
-                    {row.officialScore === null ? 'Chưa có điểm' : formatReportScore(row.officialScore)}
-                  </span>
-                </li>;
-              })}
-            </ul>
-          </>
-        )}
-      </CardContent>
-    </Card>
-  </section>;
-}
+const chartLabels = {
+  score: {
+    title: 'Điểm BSC theo nhân viên',
+    description: 'Điểm chính thức qua từng kỳ. Đường biểu đồ ngắt ở kỳ thiếu kết quả.',
+    empty: 'Chưa có điểm đã duyệt trong phạm vi đang xem.',
+  },
+  grade: {
+    title: 'Xếp loại BSC theo nhân viên',
+    description: 'Xếp loại chính thức qua từng kỳ. Xem tên, điểm và xếp loại tại mỗi kỳ.',
+    empty: 'Chưa có xếp loại đã duyệt trong phạm vi đang xem.',
+  },
+};
 
-function GradeChart({ rows }: { rows: EmployeeReportResult[] }) {
-  const byGrade = new Map<string | null, EmployeeReportResult[]>();
-  for (const row of rows) {
-    const group = byGrade.get(row.officialGrade);
-    if (group) group.push(row);
-    else byGrade.set(row.officialGrade, [row]);
-  }
-  const otherGrades = [...byGrade.keys()].filter(grade => grade !== null && !gradeOrder.includes(grade));
-  const visibleGrades = [...gradeOrder, ...otherGrades, null].filter(grade => byGrade.has(grade));
-  return <section aria-labelledby="employee-grade-chart-title">
+function EmployeeTrendChart({ metric, timeline, employees, gradeScale }: {
+  metric: Metric;
+  timeline: Period[];
+  employees: Employee[];
+  gradeScale: string[];
+}) {
+  const [tooltipPinned, setTooltipPinned] = useState(false);
+  const { title, description, empty } = chartLabels[metric];
+  const titleId = `employee-${metric}-chart-title`;
+  const singleEmployee = employees.length === 1;
+  const periodById = new Map(timeline.map(period => [period.id, period]));
+  const chartWidth = timeline.reduce((width, period) => width + Math.max(65, period.label.length * 7 + 16), 76);
+  const metricValue = (period: Period, employeeId: string) => {
+    const row = period.results.get(employeeId);
+    if (metric === 'score') return row?.officialScore == null ? null : Number(row.officialScore);
+    const rank = row?.officialGrade == null ? -1 : gradeScale.indexOf(row.officialGrade);
+    return rank === -1 ? null : rank;
+  };
+  const formatValue = (value: unknown) => typeof value !== 'number' ? ''
+    : metric === 'score' ? formatReportScore(value) : gradeScale[value] ?? '';
+  const hasPoints = timeline.some(period => employees.some(employee => metricValue(period, employee.id) !== null));
+  const config: ChartConfig = Object.fromEntries(employees.map(employee => [
+    `employee-${employee.id}`, { label: employee.name, color: employee.color },
+  ]));
+
+  return <section aria-labelledby={titleId}>
     <Card>
       <CardHeader>
-        <CardTitle><h2 id="employee-grade-chart-title">Xếp loại BSC theo nhân viên</h2></CardTitle>
-        <CardDescription>Họ tên và điểm của từng nhân viên trong mỗi nhóm xếp loại.</CardDescription>
+        <CardTitle><h2 id={titleId}>{title}</h2></CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
-      <CardContent>
-        {rows.length === 0 ? <EmptyState message="Không có hồ sơ BSC phù hợp."/> : (
-          <div className="grid max-h-[32rem] items-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-            {visibleGrades.map(grade => {
-              const group = byGrade.get(grade) ?? [];
-              return <section key={grade ?? 'ungraded'} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-medium">{grade === null ? 'Chưa xếp loại' : `Xếp loại ${grade}`}</h3>
-                  <Badge variant="secondary">{group.length} hồ sơ</Badge>
-                </div>
-                <div aria-hidden="true" className="h-1.5 rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-chart-2" style={{ width: `${group.length / rows.length * 100}%` }}/>
-                </div>
-                <ul className="divide-y">
-                  {group.map(row => <li key={row.id} className="flex items-start justify-between gap-2 py-2">
-                    <EmployeeLabel row={row}/>
-                    <span className="shrink-0 text-right text-sm tabular-nums">
-                      {row.officialScore === null ? 'Chưa có điểm' : formatReportScore(row.officialScore)}
-                    </span>
-                  </li>)}
-                </ul>
-              </section>;
-            })}
+      <CardContent className="min-w-0">
+        {!hasPoints ? <EmptyState message={timeline.length === 0 ? 'Không có hồ sơ BSC phù hợp.' : empty}/> : (
+          <div className="overflow-x-auto">
+            <ChartContainer config={config} className="h-[290px] w-full sm:h-[320px]"
+              style={{ minWidth: timeline.length > 1 ? chartWidth : undefined }}>
+              <LineChart accessibilityLayer title={title} data={timeline} margin={{ top: 24, right: 30, bottom: 8, left: 4 }}
+                onClick={() => setTooltipPinned(true)}>
+                <CartesianGrid vertical={false}/>
+                <XAxis dataKey="id" interval={0} tickLine={false} axisLine={false} tickMargin={9}
+                  padding={{ left: 24, right: 24 }} tickFormatter={id => periodById.get(id)?.label ?? ''}/>
+                <YAxis type="number" tickLine={false} axisLine={false} width={44}
+                  domain={metric === 'score' ? ['auto', 'auto'] : [0, gradeScale.length - 1]}
+                  ticks={metric === 'grade' ? gradeScale.map((_, index) => index) : undefined}
+                  tickFormatter={metric === 'grade' ? formatValue : undefined}/>
+                <ChartTooltip filterNull={false} isAnimationActive={false} trigger={tooltipPinned ? 'click' : 'hover'}
+                  wrapperStyle={{ pointerEvents: tooltipPinned ? 'auto' : 'none' }}
+                  content={({ active, label }) => active
+                    ? <PeriodTooltip period={periodById.get(String(label))} employees={employees}
+                        onClose={tooltipPinned ? () => setTooltipPinned(false) : undefined}/>
+                    : null}/>
+                {employees.map(employee => {
+                  const color = `var(--color-employee-${employee.id})`;
+                  const valueAtPeriod = (period: Period) => metricValue(period, employee.id);
+                  return <Line key={employee.id} name={employee.name} dataKey={valueAtPeriod} type="linear" stroke={color}
+                    strokeDasharray={employee.dash} strokeWidth={singleEmployee ? 2.75 : 2}
+                    dot={{ r: singleEmployee ? 4 : 3, fill: color }} activeDot={{ r: 5 }}
+                    connectNulls={false} isAnimationActive={false}>
+                    {singleEmployee && <LabelList dataKey={valueAtPeriod} position="top" offset={9}
+                      className="fill-foreground" formatter={formatValue}/>}
+                  </Line>;
+                })}
+              </LineChart>
+            </ChartContainer>
           </div>
         )}
       </CardContent>
@@ -119,7 +207,48 @@ function GradeChart({ rows }: { rows: EmployeeReportResult[] }) {
   </section>;
 }
 
-export function EmployeeResultsCharts({ filters }: { filters: Filters }) {
+function EmployeeTrends({ rows, gradeOptions }: { rows: EmployeeReportResult[]; gradeOptions: ReportOptions['grades'] }) {
+  const { timeline, series } = useMemo(() => makeTimeline(rows), [rows]);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const displayed = focusedId === null ? series : series.filter(employee => employee.id === focusedId);
+  const recordedGrades = new Set(rows.map(row => row.officialGrade));
+  const gradeScale = gradeOptions.filter(grade => grade.assignable || recordedGrades.has(grade.value))
+    .map(grade => grade.value);
+
+  return <div className="flex min-w-0 flex-col gap-5">
+    {series.length > 0 && <Card>
+      <CardHeader>
+        <CardTitle><h2>Nhân viên trên biểu đồ</h2></CardTitle>
+        {series.length > 1 && <CardDescription>Chọn tên để xem riêng một nhân viên trên cả hai biểu đồ.</CardDescription>}
+      </CardHeader>
+      <CardContent className="flex max-h-40 flex-wrap items-center gap-2 overflow-y-auto">
+        {series.length > 1 && <Button type="button" size="sm" variant={focusedId === null ? 'secondary' : 'outline'}
+          aria-pressed={focusedId === null} onClick={() => setFocusedId(null)}>
+          Tất cả nhân viên
+        </Button>}
+        {series.map(employee => {
+          const label = <>
+            <span aria-hidden="true" className="w-4 shrink-0 border-t-2"
+              style={{ borderColor: employee.color, borderTopStyle: employee.dash ? 'dashed' : 'solid' }}/>
+            <span>{employee.name} · {employee.code}</span>
+          </>;
+          return series.length === 1
+            ? <div key={employee.id} className="flex items-center gap-2 text-sm">{label}</div>
+            : <Button key={employee.id} type="button" size="sm"
+                variant={focusedId === employee.id ? 'secondary' : 'outline'}
+                className={cn('h-auto min-h-8 whitespace-normal', focusedId !== null && focusedId !== employee.id && 'text-muted-foreground')}
+                aria-pressed={focusedId === employee.id} onClick={() => setFocusedId(employee.id)}>
+                {label}
+              </Button>;
+        })}
+      </CardContent>
+    </Card>}
+    <EmployeeTrendChart metric="score" timeline={timeline} employees={displayed} gradeScale={gradeScale}/>
+    <EmployeeTrendChart metric="grade" timeline={timeline} employees={displayed} gradeScale={gradeScale}/>
+  </div>;
+}
+
+export function EmployeeResultsCharts({ filters, gradeOptions }: { filters: Filters; gradeOptions: ReportOptions['grades'] }) {
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<Response | null>(null);
 
@@ -137,14 +266,5 @@ export function EmployeeResultsCharts({ filters }: { filters: Filters }) {
     return <LoadingState message="Đang tải kết quả theo nhân viên…"/>;
   }
   if ('error' in response) return <ErrorState error={response.error} onRetry={() => setAttempt(value => value + 1)}/>;
-
-  const rows = [...response.rows].sort((left, right) => {
-    const leftScore = left.officialScore === null ? -Infinity : Number(left.officialScore);
-    const rightScore = right.officialScore === null ? -Infinity : Number(right.officialScore);
-    return rightScore - leftScore || left.employeeName.localeCompare(right.employeeName, 'vi');
-  });
-  return <div className="flex min-w-0 flex-col gap-5">
-    <ScoreChart rows={rows}/>
-    <GradeChart rows={rows}/>
-  </div>;
+  return <EmployeeTrends rows={response.rows} gradeOptions={gradeOptions}/>;
 }

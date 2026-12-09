@@ -81,18 +81,23 @@ export class BscReportsService {
     const records = await this.prisma.employee_bsc.findMany({
       where,
       select: {
-        id: true, evaluation_status: true, final_score: true, final_grade: true,
+        id: true, employee_id: true, cycle_id: true, evaluation_status: true, final_score: true, final_grade: true,
         users_employee_bsc_employee_idTousers: { select: { employee_code: true, full_name: true } },
-        bsc_cycles: { select: { name: true, year: true, month: true } },
+        bsc_cycles: { select: { code: true, name: true, year: true, month: true, start_date: true } },
       },
       orderBy: [{ bsc_cycles: { year: 'desc' } }, { bsc_cycles: { month: 'desc' } }, { id: 'asc' }],
     });
     return records.map(record => ({
       id: record.id,
+      employeeId: record.employee_id,
       employeeName: record.users_employee_bsc_employee_idTousers.full_name,
       employeeCode: record.users_employee_bsc_employee_idTousers.employee_code,
+      cycleId: record.cycle_id,
+      cycleCode: record.bsc_cycles.code,
       cycleName: record.bsc_cycles.name,
       cycleYear: record.bsc_cycles.year,
+      cycleMonth: record.bsc_cycles.month,
+      cycleStartDate: record.bsc_cycles.start_date.toISOString(),
       ...officialResult(record),
     }));
   }

@@ -7,8 +7,12 @@ export type ReportRow = {
   planApprovedAt: string | null; evaluationApprovedAt: string | null;
 };
 export type ReportPage = { items: ReportRow[]; page: number; limit: number; total: number };
-export type EmployeeReportResult = Pick<ReportRow, 'id' | 'employeeName' | 'employeeCode' | 'cycleName' | 'officialScore' | 'officialGrade'> & {
+export type EmployeeReportResult = Pick<ReportRow,
+  'id' | 'employeeId' | 'employeeName' | 'employeeCode' | 'cycleId' | 'cycleCode' | 'cycleName' | 'officialScore' | 'officialGrade'
+> & {
   cycleYear: number;
+  cycleMonth: number | null;
+  cycleStartDate: string;
 };
 export type ReportOptions = {
   capabilities: {

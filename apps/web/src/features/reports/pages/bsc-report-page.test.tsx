@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuth } from '../../auth/hooks/use-auth';
 import { reportsApi } from '../reports-api';
 import { REPORT_GRADE_OPTIONS } from '../report-test-fixtures';
@@ -75,6 +75,8 @@ const personalOptions: ReportOptions = {
 };
 
 describe('BscReportPage desktop report', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(useAuth).mockReturnValue({
@@ -258,20 +260,25 @@ describe('BscReportPage desktop report', () => {
     expect(reportsApi.summary).toHaveBeenCalledTimes(1);
   });
 
-  it('shows employee names and scores in both charts and refreshes them for a selected employee', async () => {
+  it('plots employee scores and grades in period order and refreshes both trends for a selected employee', async () => {
     const user = userEvent.setup();
-    const first = { ...row, cycleYear: 2026 };
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('recharts-responsive-container') ? new DOMRect(0, 0, 720, 320) : measure.call(this);
+    });
+    const first = { ...row, cycleYear: 2026, cycleMonth: 7, cycleStartDate: '2026-07-01T00:00:00.000Z' };
     const second = {
       ...first, id: 'bsc-2', employeeId: 'employee-2', employeeCode: 'NV002', employeeName: 'Trần Văn B',
-      officialScore: '82', officialGrade: 'B',
+      officialScore: '-20', officialGrade: 'D',
     };
     const draft = {
-      ...first, id: 'bsc-3', employeeCode: 'NV003', employeeName: 'Lê Thị C',
+      ...first, id: 'bsc-3', cycleId: 'cycle-2', cycleName: 'Tháng 8', cycleMonth: 8,
+      cycleStartDate: '2026-08-01T00:00:00.000Z',
       officialScore: null, officialGrade: null,
     };
-    const negative = {
-      ...first, id: 'bsc-4', employeeCode: 'NV004', employeeName: 'Phạm Văn D',
-      officialScore: '-20', officialGrade: 'D',
+    const last = {
+      ...second, id: 'bsc-4', cycleId: 'cycle-4', cycleName: 'Tháng 10', cycleMonth: 10,
+      cycleStartDate: '2026-10-01T00:00:00.000Z', officialScore: '106', officialGrade: 'A++',
     };
     vi.mocked(reportsApi.options).mockResolvedValue({
       ...personalOptions,
@@ -281,22 +288,33 @@ describe('BscReportPage desktop report', () => {
       }],
     });
     vi.mocked(reportsApi.employeeResults).mockImplementation(async params =>
-      params.employeeId === second.employeeId ? [second] : [second, draft, negative, first]);
-    renderPage();
+      params.employeeId === second.employeeId ? [last, second] : [last, second, draft, first]);
+    render(
+      <MemoryRouter initialEntries={['/reports/bsc?viewScope=MANAGEMENT&year=2026']}>
+        <BscReportPage/>
+      </MemoryRouter>,
+    );
 
     const score = await screen.findByRole('region', { name: 'Điểm BSC theo nhân viên' });
     const grade = screen.getByRole('region', { name: 'Xếp loại BSC theo nhân viên' });
-    expect(within(score).getAllByRole('link').map(link => link.textContent))
-      .toEqual(['Nguyễn Văn A', 'Trần Văn B', 'Phạm Văn D', 'Lê Thị C']);
-    expect(within(score).getByText('Chưa có điểm')).toBeVisible();
-    const negativeLink = within(score).getByRole('link', { name: /Phạm Văn D · NV004 · Tháng 7\/2026/ });
-    const negativeBar = negativeLink.closest('li')?.querySelector<HTMLElement>('.bg-chart-1');
-    expect(negativeBar?.style.left).toBe('0%');
-    expect(Number.parseFloat(negativeBar?.style.width ?? '')).toBeGreaterThan(0);
-    expect(within(grade).getByRole('heading', { name: 'Chưa xếp loại' })).toBeVisible();
-    const gradeB = within(grade).getByRole('heading', { name: 'Xếp loại B' }).closest('section')!;
-    expect(within(gradeB).getByText('Trần Văn B')).toBeVisible();
-    expect(within(gradeB).getByText('82,00')).toBeVisible();
+    for (const chart of [score, grade]) {
+      expect(within(chart).getByRole('application')).toBeInTheDocument();
+      await waitFor(() => expect([...chart.querySelectorAll('svg text')].map(tick => tick.textContent).filter(text => /^T\d/.test(text ?? '')))
+        .toEqual(['T7/2026', 'T8/2026', 'T9/2026', 'T10/2026']));
+      expect(chart.querySelectorAll('.recharts-line')).toHaveLength(2);
+    }
+
+    const focus = screen.getByRole('button', { name: 'Trần Văn B · NV002' });
+    expect(screen.getByRole('button', { name: 'Nguyễn Văn A · NV001' })).toBeVisible();
+    await user.click(focus);
+    expect(focus).toHaveAttribute('aria-pressed', 'true');
+    expect(score.querySelectorAll('.recharts-line')).toHaveLength(1);
+    expect(grade.querySelectorAll('.recharts-line')).toHaveLength(1);
+    expect(score.querySelectorAll('.recharts-line-dot')).toHaveLength(2);
+    expect(score.querySelector('.recharts-line-curve')?.getAttribute('d')).not.toContain('L');
+    expect(within(score).getByText('-20,00')).toBeInTheDocument();
+    expect(within(score).getByText('106,00')).toBeInTheDocument();
+    expect(grade.querySelector('.recharts-label-list')?.textContent).toBe('DA++');
 
     const employee = screen.getByRole('combobox', { name: 'Nhân viên' });
     await user.click(employee);
@@ -304,11 +322,10 @@ describe('BscReportPage desktop report', () => {
     await user.type(employee, 'NV002');
     await user.click(await screen.findByRole('option', { name: /NV002/ }));
     await waitFor(() => expect(reportsApi.employeeResults).toHaveBeenLastCalledWith(expect.objectContaining({
-      viewScope: 'MANAGEMENT', cycleId: 'cycle-1', employeeId: second.employeeId,
+      viewScope: 'MANAGEMENT', year: 2026, employeeId: second.employeeId,
     })));
-    expect(within(await screen.findByRole('region', { name: 'Điểm BSC theo nhân viên' }))
-      .getAllByRole('link').map(link => link.textContent)).toEqual(['Trần Văn B']);
-    expect(within(screen.getByRole('region', { name: 'Xếp loại BSC theo nhân viên' })).queryByText('Nguyễn Văn A')).not.toBeInTheDocument();
+    expect(await screen.findByText('Trần Văn B · NV002')).toBeVisible();
+    expect(screen.queryByText('Nguyễn Văn A · NV001')).not.toBeInTheDocument();
   });
 
   it('opens the filtered month from the quarterly trend', async () => {

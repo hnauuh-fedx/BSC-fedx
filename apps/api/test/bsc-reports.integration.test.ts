@@ -213,8 +213,9 @@ test('Phase 3C.2 BSC dashboard, report and export integration', { skip: safeData
       assert.equal(charts.body.length, list.body.total);
       assert.ok(charts.body.length > 1);
       assert.deepEqual(charts.body.find((item: { id: string }) => item.id === approved.id), {
-        id: approved.id, employeeName: employee.full_name, employeeCode: employee.employee_code,
-        cycleName: cycle.name, cycleYear: cycle.year, officialScore: '100', officialGrade: 'A',
+        id: approved.id, employeeId: employee.id, employeeName: employee.full_name, employeeCode: employee.employee_code,
+        cycleId: cycle.id, cycleCode: cycle.code, cycleName: cycle.name, cycleYear: cycle.year, cycleMonth: cycle.month,
+        cycleStartDate: cycle.start_date.toISOString(), officialScore: '100', officialGrade: 'A',
       });
       const draftResult = charts.body.find((item: { employeeCode: string }) => item.employeeCode === employee2.employee_code);
       assert.equal(draftResult.officialScore, null);

@@ -18,7 +18,6 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination } from '..
 import { BscReportFilters, FilterSelect, ReportFilterValues } from '../components/bsc-report-filters';
 import { BscReportMetrics } from '../components/bsc-report-metrics';
 import { BscReportTable } from '../components/bsc-report-table';
-import { EmployeeResultsCharts } from '../components/employee-results-charts';
 import { reportsApi } from '../reports-api';
 import { downloadReportExcel } from '../report-download';
 import { ReportOptions, ReportRow, ReportSummary } from '../reports.types';
@@ -96,6 +95,9 @@ const optionsWithAll = (values: Array<{ id: string; name: string }>, allLabel: s
 
 const LazyBscReportCharts = React.lazy(() => import('../components/bsc-report-charts').then(module => ({
   default: module.BscReportCharts,
+})));
+const LazyEmployeeResultsCharts = React.lazy(() => import('../components/employee-results-charts').then(module => ({
+  default: module.EmployeeResultsCharts,
 })));
 
 const ChartLoadingState: React.FC = () => (
@@ -422,7 +424,9 @@ export const BscReportPage: React.FC = () => {
 
         <TabsContent value="overview" className="flex flex-col gap-6 pt-3">
           {loading && !summary ? <LoadingState/> : summary && <BscReportMetrics summary={summary} isManagement={isManagement}/>}
-          {isManagement && reportReady && tab === 'overview' && <EmployeeResultsCharts filters={filters}/>}
+          {isManagement && reportReady && tab === 'overview' && <Suspense fallback={<ChartLoadingState/>}>
+            <LazyEmployeeResultsCharts filters={filters} gradeOptions={options?.grades ?? []}/>
+          </Suspense>}
           {summary && <Suspense fallback={<ChartLoadingState/>}>
             <LazyBscReportCharts summary={summary} isManagement={isManagement}
               onMonthSelect={reportPeriod.mode === 'cycle' ? undefined : selectTrendMonth}/>
